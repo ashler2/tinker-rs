@@ -1,8 +1,8 @@
 use super::*;
 use crate::views::result::card_element_id;
 use crate::views::run_strip::{
-    BACK_TO_LATEST_ID, CODE_DIFFERS_ID, NARROW_CHIPS, RESTORE_CODE_ID, STALE_ID, TRUNCATED_NOTE_ID,
-    pinned_run_id, run_chip_id,
+    BACK_TO_LATEST_ID, CODE_DIFFERS_ID, NARROW_CHIPS, RESTORE_CODE_ID, RUN_OVERFLOW_ID,
+    RUN_STRIP_ID, STALE_ID, TRUNCATED_NOTE_ID, pinned_run_id, run_chip_id,
 };
 use crate::views::tab::{EDITOR_WIDTH, Layout};
 
@@ -58,7 +58,8 @@ fn the_eleventh_run_evicts_the_oldest_unpinned_one(cx: &mut TestAppContext) {
         .read_with(cx, |tab, _| tab.runs.iter().map(|r| r.number).collect());
     assert_eq!(numbers, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     assert!(!h.present(cx, run_chip_id(1)));
-    assert!(h.present(cx, run_chip_id(2)));
+    assert!(!overflow(&h, cx).contains(&1));
+    assert!(h.present(cx, run_chip_id(2)) || overflow(&h, cx).contains(&2));
     assert_eq!(
         h.label(cx, pinned_run_id(2)),
         "Pinned run #2 2: 2",
@@ -78,6 +79,101 @@ fn the_eleventh_run_evicts_the_oldest_unpinned_one(cx: &mut TestAppContext) {
     );
     assert_eq!(chips(&h, cx), [10, 11, 12]);
     assert_eq!(chips(&h, cx).len(), NARROW_CHIPS);
+}
+
+fn resize(h: &Harness, cx: &mut TestAppContext, results: f32) {
+    cx.simulate_window_resize(
+        h.window.into(),
+        size(px(EDITOR_WIDTH.as_f32() + results), px(800.)),
+    );
+    for _ in 0..3 {
+        h.with_window(cx, |_, _| ());
+    }
+}
+
+/// The runs behind the "+n" chip, by number.
+fn overflow(h: &Harness, cx: &mut TestAppContext) -> Vec<u32> {
+    if !h.present(cx, RUN_OVERFLOW_ID) {
+        return Vec::new();
+    }
+    let label = h.label(cx, RUN_OVERFLOW_ID);
+    let (count, list) = label.split_once(": ").unwrap();
+    let numbers: Vec<u32> = list
+        .split(", ")
+        .map(|chip| chip[1..].split(' ').next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(count, format!("+{}", numbers.len()));
+    numbers
+}
+
+fn assert_whole_chips(h: &Harness, cx: &mut TestAppContext) {
+    let strip = h.with_window(cx, |window, _| window.find(RUN_STRIP_ID).bounds());
+    let mut ids: Vec<gpui_kit::ElementId> = chips(h, cx).into_iter().map(run_chip_id).collect();
+    ids.push(RUN_OVERFLOW_ID.into());
+    for id in ids {
+        let chip = h.with_window(cx, |window, _| window.find(id.clone()).bounds());
+        assert!(chip.right() <= strip.right(), "{id:?} is cut off");
+    }
+}
+
+#[gpui_kit::test]
+fn runs_that_do_not_fit_go_behind_a_more_chip(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    for _ in 0..8 {
+        h.run(cx, "<?php\nrange(1, 10)");
+    }
+    resize(&h, cx, 680.);
+    let shown = chips(&h, cx);
+    let hidden = overflow(&h, cx);
+    assert!(!hidden.is_empty() && shown.len() > 1, "{shown:?}");
+    assert_eq!(shown.len() + hidden.len(), 8);
+    assert_eq!(shown, (9 - shown.len() as u32..=8).collect::<Vec<_>>());
+    assert_eq!(hidden, (1..=hidden.len() as u32).rev().collect::<Vec<_>>());
+    assert_whole_chips(&h, cx);
+
+    resize(&h, cx, 460.);
+    let narrow = chips(&h, cx);
+    assert!(narrow.len() < shown.len(), "{narrow:?}");
+    assert_eq!(narrow.len() + overflow(&h, cx).len(), 8);
+    assert_whole_chips(&h, cx);
+
+    h.update(cx, |workspace, _, cx| {
+        workspace
+            .active_tab()
+            .update(cx, |tab, cx| tab.show_run(1, cx))
+    });
+    let with_old = chips(&h, cx);
+    assert!(
+        with_old.contains(&1) && with_old.contains(&8),
+        "{with_old:?}"
+    );
+    assert!(!overflow(&h, cx).contains(&1));
+    assert_whole_chips(&h, cx);
+
+    h.click(cx, RUN_OVERFLOW_ID);
+    let first_hidden = overflow(&h, cx)[0];
+    let item = h.with_window(cx, |window, _| {
+        window
+            .within("popup-menu")
+            .find(gpui_kit::ElementId::Integer(0))
+            .label()
+            .unwrap_or_default()
+            .to_owned()
+    });
+    assert!(
+        item.starts_with(&format!("#{first_hidden} 10 rows")),
+        "{item}"
+    );
+    h.with_window(cx, |window, cx| {
+        window
+            .within("popup-menu")
+            .click(gpui_kit::ElementId::Integer(0), cx)
+    });
+    assert!(
+        h.tab(cx)
+            .read_with(cx, |tab, _| tab.shown == Some(first_hidden))
+    );
+    assert!(h.present(cx, run_chip_id(first_hidden)));
 }
 
 #[gpui_kit::test]

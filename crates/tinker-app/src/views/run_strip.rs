@@ -1,10 +1,14 @@
 use crate::plain;
-use crate::run_state::{RunRecord, Status, chip_label, chip_text, format_duration, is_truncated};
+use crate::run_state::{
+    RunRecord, RunState, Status, chip_label, chip_text, format_duration, is_truncated,
+};
 use crate::theme::{self, Palette};
+use crate::views::result::text_width;
 use crate::views::tab::{Layout, Tab};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
@@ -42,7 +46,7 @@ fn spinner() -> AnyElement {
     }
 }
 
-/// "Runs #3 10 rows 72 ms #2 …", newest first.
+/// "Runs #3 10 rows 72 ms #2 …", newest first; chips that don't fit go behind a "+n" chip.
 pub fn strip(tab: &Tab, cx: &mut Context<Tab>) -> Option<AnyElement> {
     if tab.runs.is_empty() {
         return None;
@@ -52,22 +56,36 @@ pub fn strip(tab: &Tab, cx: &mut Context<Tab>) -> Option<AnyElement> {
         Layout::Stacked => NARROW_CHIPS,
         Layout::Side => usize::MAX,
     };
-    let chips: Vec<AnyElement> = tab
+    let widths: Vec<(u32, Pixels)> = tab
         .runs
         .iter()
         .rev()
-        .take(limit)
-        .filter_map(|record| chip(tab, record, &tokens, cx))
+        .filter_map(|record| {
+            let state = tab.state_of(record.number)?;
+            Some((record.number, chip_width(record, state, cx)))
+        })
+        .collect();
+    let room = tab.results_width(cx).map_or(Pixels::MAX, |width| {
+        width - STRIP_PADDING - meta_width("Runs", cx) - CHIP_GAP
+    });
+    let (shown, hidden) = fit_chips(&widths, tab.shown, room, limit, |n| overflow_width(n, cx));
+    let chips: Vec<AnyElement> = shown
+        .iter()
+        .filter_map(|&number| {
+            let record = tab.record(number)?;
+            chip(tab, record, &tokens, cx)
+        })
         .collect();
     Some(
         div()
             .id(RUN_STRIP_ID)
+            .test_support()
             .h_flex()
             .flex_none()
             .h(px(40.))
             .gap_1()
             .px_2()
-            .overflow_x_scroll()
+            .overflow_hidden()
             .border_b_1()
             .border_color(tokens.border)
             .text_size(theme::META_TEXT)
@@ -79,8 +97,151 @@ pub fn strip(tab: &Tab, cx: &mut Context<Tab>) -> Option<AnyElement> {
                     .child("Runs"),
             )
             .children(chips)
+            .children(overflow_chip(tab, &hidden, cx))
             .into_any_element(),
     )
+}
+
+const STRIP_PADDING: Pixels = px(20.);
+const CHIP_GAP: Pixels = px(4.);
+const CHIP_PART_GAP: Pixels = px(6.);
+const CHIP_PADDING: Pixels = px(16.);
+const CHIP_ICON: Pixels = px(12.);
+
+fn meta_width(text: &str, cx: &App) -> Pixels {
+    text_width(text, theme::META_TEXT, FontWeight::NORMAL, cx)
+}
+
+fn chip_width(record: &RunRecord, state: &RunState, cx: &App) -> Pixels {
+    let mut parts = vec![
+        text_width(
+            &format!("#{}", record.number),
+            theme::META_TEXT,
+            FontWeight::SEMIBOLD,
+            cx,
+        ),
+        meta_width(&chip_label(state), cx),
+    ];
+    if record.pinned.is_some() {
+        parts.push(CHIP_ICON);
+    }
+    if state.is_running() {
+        parts.push(CHIP_ICON);
+    }
+    if let Some(time) = chip_time(state) {
+        parts.push(meta_width(&time, cx));
+    }
+    if is_cold(state) {
+        parts.push(meta_width("cold", cx));
+    }
+    let gaps = CHIP_PART_GAP * (parts.len() - 1) as f32;
+    parts
+        .into_iter()
+        .fold(CHIP_PADDING + gaps, |sum, w| sum + w)
+}
+
+fn overflow_width(hidden: usize, cx: &App) -> Pixels {
+    meta_width(&format!("+{hidden}"), cx) + CHIP_PADDING
+}
+
+/// Splits newest-first `chips` into those shown in `room` and those behind the "+n" chip.
+/// The shown ones are a newest-first run, at most `limit` long, plus `selected` wherever it is.
+pub fn fit_chips(
+    chips: &[(u32, Pixels)],
+    selected: Option<u32>,
+    room: Pixels,
+    limit: usize,
+    overflow: impl Fn(usize) -> Pixels,
+) -> (Vec<u32>, Vec<u32>) {
+    let total = chips.iter().fold(px(0.), |sum, (_, w)| sum + *w + CHIP_GAP);
+    if chips.len() <= limit && total <= room {
+        return (chips.iter().map(|(n, _)| *n).collect(), Vec::new());
+    }
+    let selected = selected.filter(|n| chips.iter().any(|(c, _)| c == n));
+    let selected_width = chips
+        .iter()
+        .find(|(n, _)| Some(*n) == selected)
+        .map_or(px(0.), |(_, w)| *w + CHIP_GAP);
+    let slots = limit.saturating_sub(usize::from(selected.is_some()));
+    let mut used = selected_width + overflow(chips.len()) + CHIP_GAP;
+    let mut open = true;
+    let (mut shown, mut hidden) = (Vec::new(), Vec::new());
+    for &(number, width) in chips {
+        if Some(number) == selected {
+            shown.push(number);
+            continue;
+        }
+        let others = shown.len() - usize::from(selected.is_some_and(|s| shown.contains(&s)));
+        open = open && others < slots && used + width + CHIP_GAP <= room;
+        if open {
+            shown.push(number);
+            used += width + CHIP_GAP;
+        } else {
+            hidden.push(number);
+        }
+    }
+    (shown, hidden)
+}
+
+/// The "+n" chip; its label lists the runs it holds.
+pub const RUN_OVERFLOW_ID: &str = "run-overflow";
+
+/// "+n": the runs left out of the strip, listed in a menu.
+fn overflow_chip(tab: &Tab, hidden: &[u32], cx: &mut Context<Tab>) -> Option<AnyElement> {
+    if hidden.is_empty() {
+        return None;
+    }
+    let items: Vec<(u32, String)> = hidden
+        .iter()
+        .filter_map(|&n| Some((n, chip_text(n, tab.state_of(n)?))))
+        .collect();
+    let label = format!("+{}", hidden.len());
+    let this = cx.entity().downgrade();
+    Some(
+        div()
+            .id(RUN_OVERFLOW_ID)
+            .test_support()
+            .aria_label(format!(
+                "{label}: {}",
+                items
+                    .iter()
+                    .map(|(_, text)| text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .flex_none()
+            .child(
+                Button::new("run-overflow-button")
+                    .ghost()
+                    .xsmall()
+                    .label(label)
+                    .tooltip("More runs")
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (number, text) in &items {
+                            let (number, this) = (*number, this.clone());
+                            menu = menu.item(PopupMenuItem::new(text.clone()).on_click(
+                                move |_, _, cx| {
+                                    this.update(cx, |tab, cx| tab.show_run(number, cx)).ok();
+                                },
+                            ));
+                        }
+                        menu
+                    }),
+            )
+            .into_any_element(),
+    )
+}
+
+fn chip_time(state: &RunState) -> Option<String> {
+    state
+        .summary
+        .as_ref()
+        .filter(|s| !s.timings.total.is_zero())
+        .map(|s| format_duration(s.timings.total))
+}
+
+fn is_cold(state: &RunState) -> bool {
+    state.warm == Some(false) && state.status == Status::Finished
 }
 
 fn chip(
@@ -93,12 +254,8 @@ fn chip(
     let number = record.number;
     let label = chip_label(state);
     let failed = label == "error";
-    let time = state
-        .summary
-        .as_ref()
-        .filter(|s| !s.timings.total.is_zero())
-        .map(|s| format_duration(s.timings.total));
-    let cold = state.warm == Some(false) && state.status == Status::Finished;
+    let time = chip_time(state);
+    let cold = is_cold(state);
     let current = tab.shown == Some(number);
     Some(
         div()
@@ -345,4 +502,24 @@ fn pinned_card(record: &RunRecord, cx: &mut Context<Tab>) -> Option<AnyElement> 
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_chips;
+    use gpui_kit::px;
+
+    #[test]
+    fn chips_fit_newest_first_and_keep_the_selected_one() {
+        let chips: Vec<(u32, _)> = (1..=6).rev().map(|n| (n, px(96.))).collect();
+        let overflow = |_| px(26.);
+        let all = fit_chips(&chips, Some(6), px(1000.), usize::MAX, overflow);
+        assert_eq!(all, (vec![6, 5, 4, 3, 2, 1], vec![]));
+        let some = fit_chips(&chips, Some(6), px(330.), usize::MAX, overflow);
+        assert_eq!(some, (vec![6, 5, 4], vec![3, 2, 1]));
+        let old = fit_chips(&chips, Some(2), px(330.), usize::MAX, overflow);
+        assert_eq!(old, (vec![6, 5, 2], vec![4, 3, 1]));
+        let capped = fit_chips(&chips, Some(6), px(1000.), 3, overflow);
+        assert_eq!(capped, (vec![6, 5, 4], vec![3, 2, 1]));
+    }
 }
