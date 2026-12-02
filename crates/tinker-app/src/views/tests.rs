@@ -841,3 +841,95 @@ fn a_ref_link_highlights_and_opens_its_target(cx: &mut TestAppContext) {
     let highlighted = tab.read_with(cx, |tab, _| tab.view.highlighted);
     assert!(highlighted.is_some());
 }
+
+fn completions(h: &Harness, cx: &mut TestAppContext) -> Option<Vec<(String, Option<String>)>> {
+    let tab = h.tab(cx);
+    h.with_window(cx, |_, cx| {
+        let menu = tab.read(cx).editor.read(cx).completion_menu_state();
+        menu.open.then(|| {
+            menu.items
+                .iter()
+                .map(|i| (i.label.clone(), i.detail.clone()))
+                .collect()
+        })
+    })
+}
+
+/// Waits for the tab's session and its full completion index.
+fn wait_for_index(h: &Harness, cx: &mut TestAppContext) {
+    let tab = h.tab(cx);
+    h.wait_until(cx, |cx| {
+        tab.read_with(cx, |tab, _| tab.completions.borrow().len() > 1000)
+    });
+}
+
+fn type_text(h: &Harness, cx: &mut TestAppContext, text: &str) {
+    for c in text.chars() {
+        h.with_window(cx, |window, cx| window.input(&c.to_string(), cx));
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn typing_suggests_built_in_functions_and_enter_accepts(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "a");
+    assert_eq!(completions(&h, cx), None, "one letter is not enough");
+    type_text(&h, cx, "rr");
+    let items = completions(&h, cx).expect("menu open");
+    assert!(
+        items.iter().any(|(label, _)| label == "array_map"),
+        "{items:?}"
+    );
+    let (first, _) = items[0].clone();
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), first);
+    assert_eq!(completions(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn ctrl_space_opens_completions_and_respects_the_setting(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    cx.update(|cx| cx.set_global(crate::completion::provider::Autocomplete(false)));
+    type_text(&h, cx, "<?php\nstr_rep");
+    assert_eq!(completions(&h, cx), None, "typing doesn't suggest when off");
+    h.press(cx, "ctrl-space");
+    cx.run_until_parked();
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(items[0].0, "str_repeat");
+    assert!(
+        items[0]
+            .1
+            .as_deref()
+            .unwrap()
+            .starts_with("str_repeat(string $string")
+    );
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "<?php\nstr_repeat");
+}
+
+#[gpui_kit::test]
+fn project_classes_are_suggested_with_their_namespace(cx: &mut TestAppContext) {
+    let Some(fixture) = crate::completion::laravel_fixture() else {
+        return;
+    };
+    let Some(h) = open_on(cx, TargetSpec::local(fixture)) else {
+        return;
+    };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "Use");
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(
+        items[0],
+        ("User".to_owned(), Some("App\\Models\\User".to_owned()))
+    );
+    type_text(&h, cx, "r::");
+    assert_eq!(completions(&h, cx), None, "members are phase 2");
+}
