@@ -22,7 +22,7 @@ use gpui_kit::component::input::{
     Position, highlight_characters,
 };
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme, StyledExt};
+use gpui_kit::component::{ActiveTheme, Icon, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
@@ -1319,6 +1319,7 @@ pub fn selected_lines(text: &str, range: std::ops::Range<usize>) -> String {
 
 pub const RUN_ID: &str = "run";
 pub const CANCEL_ID: &str = "cancel";
+const PLAY_FILLED: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>"#;
 pub const CLEAR_ID: &str = "clear";
 pub const ELAPSED_ID: &str = "elapsed";
 pub const EDITOR_PATH_ID: &str = "editor-path";
@@ -1471,11 +1472,21 @@ impl Tab {
                 .tooltip("Stop the run")
                 .on_click(cx.listener(|tab, _, _, cx| tab.cancel(cx)))
         } else {
+            let key = crate::app::shortcut("run", cx);
             Button::new(RUN_ID)
                 .primary()
                 .small()
-                .icon(IconName::Play)
-                .label(with_key("Run", "run", cx))
+                .icon(Icon::default().data(PLAY_FILLED))
+                .label("Run")
+                .accessibility_label(with_key("Run", "run", cx))
+                .when(!key.is_empty(), |button| {
+                    button.child(
+                        div()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .opacity(0.72)
+                            .child(key),
+                    )
+                })
                 .tooltip(format!(
                     "Run the selection {}",
                     crate::app::shortcut("run_selection", cx)

@@ -320,6 +320,10 @@ pub fn apply(choice: ThemeChoice, mono_font_size: f32, window: &mut Window, cx: 
         c.primary_hover = p.accent.opacity(0.9);
         c.primary_active = p.accent.opacity(0.8);
         c.primary_foreground = hex(0xffffff);
+        c.button_primary = p.accent;
+        c.button_primary_hover = p.accent.opacity(0.9);
+        c.button_primary_active = p.accent.opacity(0.8);
+        c.button_primary_foreground = hex(0xffffff);
         c.ring = p.accent_line;
         c.caret = p.accent_line;
         c.selection = p.sel;

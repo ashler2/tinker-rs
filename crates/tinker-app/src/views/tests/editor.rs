@@ -355,3 +355,24 @@ fn php_is_highlighted_in_the_frame_hues_without_an_opening_tag(cx: &mut TestAppC
         assert!(same_color(color("first"), palette.fg), "{choice:?}");
     }
 }
+
+#[gpui_kit::test]
+fn run_button_is_filled_with_the_accent(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme;
+    use tinker_core::storage::ThemeChoice;
+    let Some(h) = open(cx) else { return };
+    for choice in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let (palette, button, background) = h.with_window(cx, |window, cx| {
+            crate::theme::apply(choice, 13., window, cx);
+            let theme = cx.theme();
+            (
+                crate::theme::tokens(cx),
+                theme.button_primary,
+                theme.tokens.button_primary.background,
+            )
+        });
+        assert_eq!(button, palette.accent, "{choice:?}");
+        assert_eq!(background, palette.accent.into(), "{choice:?}");
+    }
+    assert!(h.label(cx, RUN_ID).starts_with("Run"));
+}
