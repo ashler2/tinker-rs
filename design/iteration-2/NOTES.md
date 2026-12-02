@@ -122,3 +122,22 @@ Task 6 (first run, sandbox, Testbench, palette):
 - Sandbox starter and examples are plain PHP (arrays, strings, `DateTimeImmutable`), not the `collect()` pipeline in D2, which needs Illuminate. No re-run switch (out of scope).
 - The Testbench connection label, `package` icon, status segments and providers line come from `ready`, so they appear after the first run in that tab. "Package providers booted" uses short class names. The status bar shows `migrated` with a check or `not migrated`, and the driver only (no "workbench" or database name). The fixture is Testbench 11, so tests check for a Testbench version rather than "10.x".
 - Palette: no "Re-run #n" command yet (needs the run strip). Group labels follow G's order with Projects added before Connections. History rows show the relative time (status word only when not ok); connection rows show the container/host and a PROD pill. "Keyboard shortcuts" still opens the palette.
+
+## Final visual pass (built app vs frames)
+
+Checked on macOS, dark and light: A, B, E, G, J. Screenshots of the built app are in `actual/`. Not checked by hand: C/C2 and the SSH states in J (no SSH host configured), F (window resize), H (12k-row seed), K, L, M (Windows). Headless tests cover these.
+
+Matches: the header segments and worker word, the run strip chips, card headers with `model`/`collection(n)` badges, `$hidden` masking and the "+2 hidden" chip, the Queries summary, ×10 N+1 group with fix hint and red write row, the error card, the sidebar's history with stars, the palette (groups, right-aligned shortcuts, prefix footer), the connection switcher (new-tab note, ⌥ switch, Add/Manage), and the light theme.
+
+Differences to fix:
+1. The editor has no syntax colours. The frames colour classes, strings and methods.
+2. The Run button is a white pill in dark mode and a black one in light mode. The frames use a filled violet accent.
+3. A stale error tooltip stays up after an error run: "Error: Call to a member function … on null" floats over the editor header after the code is replaced and re-run successfully. It goes when you click.
+4. The collection card header wraps at about 600 px: the Tree/Table/copy/pin/expand toolbar drops to a second line. Frame A keeps one line and hides the filter first.
+5. The run strip clips at the pane edge (for example "#2 10 ro"). It doesn't fade out or say "+n more".
+6. The header doesn't shrink. With the sidebar open on a 1080 px window, the `⋯` menu is pushed off the right edge.
+7. The results key strip always lists table keys (rows, columns, copy row), even on the Queries tab or an error card, and its last item is clipped in a narrow pane.
+8. The editor gutter has no error dot on the failing line (the squiggle is there).
+9. Strings in the tree don't have muted quotes, and the table's `id` column isn't muted.
+10. The palette has no dim backdrop. Typing `re` lists every `Re-run #n` (5 rows) ahead of commands; frame G shows one.
+11. Queries: long write rows are cut to one line with an ellipsis. Frame B wraps them.
