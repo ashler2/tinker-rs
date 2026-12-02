@@ -93,6 +93,7 @@ gpui_kit::assets::icon_assets!(
         Star,
         PanelLeft,
         CircleX,
+        Braces,
     ]
 );
 
@@ -145,6 +146,17 @@ pub const ICONS: &[IconName] = &[
     IconName::Sun,
     IconName::Moon,
     IconName::Info,
+    IconName::Braces,
+    IconName::Copy,
+    IconName::Minimize,
+    IconName::Eye,
+    IconName::EyeOff,
+    IconName::ChevronRight,
+    IconName::ArrowUp,
+    IconName::ArrowDown,
+    IconName::ArrowLeft,
+    IconName::TriangleAlert,
+    IconName::ExternalLink,
 ];
 
 /// gpui-kit's default icons plus [`ExtraIcons`].

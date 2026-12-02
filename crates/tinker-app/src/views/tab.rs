@@ -122,6 +122,8 @@ pub struct ResultView {
     pub expanded: Option<usize>,
     pub expansions: HashMap<usize, Expansion>,
     pub open_vendor_groups: HashSet<usize>,
+    /// The error card lists vendor frames too, not just app frames.
+    pub all_frames: bool,
     pub highlighted: Option<u64>,
     pub tables: HashMap<usize, TableUi>,
     pub tree_scrolls: HashMap<usize, UniformListScrollHandle>,
@@ -430,15 +432,6 @@ impl Tab {
     /// The code that was last run.
     pub fn ran_code(&self) -> String {
         self.ran_code.clone()
-    }
-
-    /// A line of the code that was last run.
-    pub fn editor_line(&self, line: u32) -> Option<&str> {
-        self.ran_code
-            .lines()
-            .nth(line.checked_sub(1)? as usize)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
     }
 
     pub fn run(&mut self, cx: &mut Context<Self>) {

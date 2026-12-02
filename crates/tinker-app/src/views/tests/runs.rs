@@ -114,3 +114,46 @@ fn run_selection_runs_only_the_selected_lines(cx: &mut TestAppContext) {
     assert_eq!(cards, 2, "the dump and its returned value");
     assert_eq!(h.code(cx), code);
 }
+
+#[gpui_kit::test]
+fn the_error_card_lists_app_frames_and_jumps_to_your_code(cx: &mut TestAppContext) {
+    use crate::views::result::{FRAMES_ALL_ID, FRAMES_APP_ID, frame_id};
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fixtures/laravel");
+    if !fixture.join("artisan").exists() {
+        eprintln!("skipping: Laravel fixture missing");
+        return;
+    }
+    let Some(h) = open_on(cx, TargetSpec::local(canonical_project(&fixture))) else {
+        return;
+    };
+    h.run(
+        cx,
+        "<?php\n$f = function () {\n    throw new RuntimeException('x');\n};\ncollect([1])->map($f);",
+    );
+    let frames = h.tab(cx).read_with(cx, |tab, _| {
+        tab.run.error.as_ref().unwrap().exception.frames.clone()
+    });
+    assert!(frames.iter().any(|f| f.vendor), "{frames:?}");
+    h.click(cx, FRAMES_APP_ID);
+    for (i, frame) in frames.iter().enumerate() {
+        assert_eq!(h.present(cx, frame_id(i)), !frame.vendor, "frame {i}");
+    }
+    h.click(cx, FRAMES_ALL_ID);
+    h.click(cx, FRAMES_APP_ID);
+
+    let (index, line) = frames
+        .iter()
+        .enumerate()
+        .find_map(|(i, f)| f.editor_line.filter(|_| f.file.is_none()).map(|l| (i, l)))
+        .expect("a frame in the editor code");
+    assert!(
+        h.label(cx, frame_id(index))
+            .starts_with("your code editor line")
+    );
+    h.click(cx, frame_id(index));
+    let cursor = h
+        .tab(cx)
+        .read_with(cx, |tab, cx| tab.editor.read(cx).cursor_position().line);
+    assert_eq!(cursor + 1, line);
+}

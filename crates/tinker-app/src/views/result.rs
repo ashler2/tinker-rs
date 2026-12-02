@@ -497,128 +497,348 @@ fn problem_card(title: &str, message: &str, cx: &App) -> Div {
         )
 }
 
+pub const FRAMES_APP_ID: &str = "frames-app";
+pub const FRAMES_ALL_ID: &str = "frames-all";
+pub const OPEN_IN_EDITOR_ID: &str = "open-in-editor";
+
+pub fn frame_id(index: usize) -> ElementId {
+    ElementId::Name(format!("frame-{index}").into())
+}
+
+/// The editor an `editor_url` opens, by its scheme: `phpstorm://` → `PhpStorm`.
+pub fn editor_name(editor_url: &str) -> &'static str {
+    let scheme = editor_url.split("://").next().unwrap_or_default();
+    match scheme.to_ascii_lowercase().as_str() {
+        "phpstorm" | "idea" | "jetbrains" => "PhpStorm",
+        "vscode" | "vscode-insiders" => "VS Code",
+        "cursor" => "Cursor",
+        "zed" => "Zed",
+        "subl" | "sublime" => "Sublime Text",
+        "windsurf" => "Windsurf",
+        "nova" => "Nova",
+        "txmt" => "TextMate",
+        _ => "editor",
+    }
+}
+
+/// Lines `line - 2 ..= line + 1` of `text`, numbered from 1.
+fn excerpt(text: &str, line: u32) -> Vec<(u32, String)> {
+    let first = line.saturating_sub(2).max(1);
+    text.lines()
+        .enumerate()
+        .map(|(i, l)| (i as u32 + 1, l.to_owned()))
+        .filter(|(n, _)| (first..=line + 1).contains(n))
+        .collect()
+}
+
 fn error_card(tab: &Tab, phase: Phase, exception: &Exception, cx: &mut Context<Tab>) -> AnyElement {
-    let theme = cx.theme();
-    let (danger, muted, border, link) = (
-        theme.danger,
-        theme.muted_foreground,
-        theme.border,
-        theme.link,
-    );
+    let tokens = theme::tokens(cx);
     let font = mono(cx);
+    let project = tab.spec_project();
+    let file = exception.file.as_deref().filter(|f| !is_runner_file(f));
+    let in_app = file.is_some();
     let title = match phase {
         Phase::Boot => format!("Project failed to boot · {}", exception.class),
         Phase::Run => exception.class.clone(),
     };
-    let file = exception.file.as_deref().filter(|f| !is_runner_file(f));
     let location = match (exception.editor_line, file, exception.line) {
         (Some(line), _, _) => Some(format!("line {line}")),
-        (None, Some(file), Some(line)) => {
-            Some(format!("{}:{line}", short_path(file, tab.spec_project())))
-        }
+        (None, Some(file), Some(line)) => Some(format!("{}:{line}", short_path(file, project))),
         _ => None,
     };
     let label = match &location {
         Some(location) => format!("{title}: {} ({location})", exception.message),
         None => format!("{title}: {}", exception.message),
     };
+    let thrown = match (phase, in_app) {
+        (Phase::Boot, _) => "while booting the project",
+        (_, true) => "thrown in app code",
+        (_, false) => "thrown in your code",
+    };
+    let copy_text = {
+        let mut text = format!("{}: {}", exception.class, exception.message);
+        if let Some(location) = &location {
+            text.push_str(&format!("\n{location}"));
+        }
+        for frame in &exception.frames {
+            text.push_str(&format!("\n  {}", frame.call));
+        }
+        text
+    };
+
+    let header = div()
+        .h_flex()
+        .gap_2()
+        .text_size(theme::META_TEXT)
+        .child(
+            div()
+                .text_color(tokens.danger)
+                .child(theme::icon(IconName::CircleX, theme::ICON)),
+        )
+        .child(
+            div()
+                .font_family(font.clone())
+                .font_semibold()
+                .text_color(tokens.fg)
+                .child(title),
+        )
+        .child(div().text_color(tokens.muted).child(thrown))
+        .child(div().flex_1())
+        .child(
+            header_button("copy-error".into(), IconName::Copy, "Copy error").on_click(cx.listener(
+                move |_, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()))
+                },
+            )),
+        );
+
+    let mut top = div().v_flex().gap_2().px_3().py_2().child(header).child(
+        div()
+            .font_family(font.clone())
+            .text_size(px(14.))
+            .text_color(tokens.fg)
+            .whitespace_normal()
+            .child(exception.message.clone()),
+    );
+
+    let place = match (file, exception.line, exception.editor_line) {
+        (Some(file), Some(line), _) => Some((
+            format!("{}:{line}", short_path(file, project)),
+            Place::File(file.to_owned(), line),
+        )),
+        (None, _, Some(line)) => Some((format!("editor line {line}"), Place::Editor(line))),
+        _ => None,
+    };
+    if let Some((text, place)) = place {
+        let mut row = div()
+            .h_flex()
+            .gap_3()
+            .font_family(font.clone())
+            .text_size(theme::META_TEXT)
+            .child(place_link(
+                "error-location".into(),
+                text,
+                place.clone(),
+                &tokens,
+                cx,
+            ));
+        if let Place::File(file, line) = place {
+            let editor = editor_name(&tab.runtime.storage().settings().editor_url);
+            row = row.child(
+                Button::new(OPEN_IN_EDITOR_ID)
+                    .ghost()
+                    .xsmall()
+                    .icon(theme::icon(IconName::ExternalLink, theme::ICON))
+                    .label(format!("Open in {editor}"))
+                    .on_click(cx.listener(move |tab, _, _, _| tab.open_in_editor(&file, line))),
+            );
+        }
+        top = top.child(row);
+    }
+
+    let lines = match (file, exception.line, exception.editor_line) {
+        (Some(file), Some(line), _) if tab.spec.connection.is_local() => {
+            std::fs::read_to_string(file)
+                .ok()
+                .map(|text| (excerpt(&text, line), line))
+        }
+        (None, _, Some(line)) => Some((excerpt(&tab.ran_code(), line), line)),
+        _ => None,
+    };
+    if let Some((lines, hit)) = lines.filter(|(lines, _)| !lines.is_empty()) {
+        top = top.child(
+            div()
+                .id("error-excerpt")
+                .v_flex()
+                .py_1()
+                .rounded(theme::RADIUS)
+                .bg(tokens.surface_2)
+                .font_family(font.clone())
+                .text_size(code_size(cx))
+                .children(lines.into_iter().map(|(n, text)| {
+                    div()
+                        .h_flex()
+                        .gap_3()
+                        .px_2()
+                        .when(n == hit, |s| s.bg(tokens.danger_bg))
+                        .child(
+                            div()
+                                .w(px(32.))
+                                .flex_none()
+                                .text_color(if n == hit { tokens.fg } else { tokens.subtle })
+                                .child(n.to_string()),
+                        )
+                        .child(div().whitespace_nowrap().child(text.replace(' ', "\u{a0}")))
+                })),
+        );
+    }
 
     let mut card = div()
         .id(ERROR_ID)
         .test_support()
         .aria_label(label)
         .v_flex()
-        .gap_1()
-        .p_3()
-        .rounded_md()
+        .flex_none()
+        .overflow_hidden()
+        .rounded(theme::RADIUS)
+        .relative()
+        .pl(px(3.))
         .border_1()
-        .border_color(danger)
+        .border_color(tokens.border)
         .child(
             div()
-                .h_flex()
-                .gap_2()
-                .child(div().font_semibold().text_color(danger).child(title))
-                .children(location.map(|l| {
-                    div()
-                        .px_1()
-                        .rounded_sm()
-                        .bg(danger.opacity(0.15))
-                        .text_sm()
-                        .child(l)
-                })),
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(3.))
+                .bg(tokens.danger),
         )
-        .child(
-            div()
-                .font_family(font.clone())
-                .child(exception.message.clone()),
-        );
-    if let Some(line) = exception.editor_line
-        && let Some(text) = tab.editor_line(line)
-    {
+        .child(top);
+
+    if !exception.frames.is_empty() {
+        card = card.child(stack(tab, exception, &tokens, cx));
+    }
+    if let Some(previous) = &exception.previous {
         card = card.child(
             div()
-                .font_family(font.clone())
-                .text_sm()
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .bg(danger.opacity(0.1))
-                .child(format!("{line} │ {text}")),
+                .px_3()
+                .py_2()
+                .border_t_1()
+                .border_color(tokens.border)
+                .text_size(theme::META_TEXT)
+                .text_color(tokens.muted)
+                .child(format!(
+                    "Caused by {}: {}",
+                    previous.class, previous.message
+                )),
         );
     }
+    card.into_any_element()
+}
 
+fn stack(tab: &Tab, exception: &Exception, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElement {
     let frames = &exception.frames;
-    if !frames.is_empty() {
-        let mut list = div()
-            .v_flex()
-            .mt_1()
-            .pt_1()
-            .border_t_1()
-            .border_color(border)
-            .text_sm()
-            .font_family(font.clone());
+    let all = tab.view.all_frames;
+    let app_frames = frames.iter().filter(|f| !f.vendor).count();
+    let vendor = frames.len() - app_frames;
+    let toggle = |id: &'static str, label: &'static str, show_all: bool, cx: &mut Context<Tab>| {
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .label(label)
+            .selected(all == show_all)
+            .on_click(cx.listener(move |tab, _, _, cx| {
+                tab.view.all_frames = show_all;
+                cx.notify();
+            }))
+    };
+    let mut list = div()
+        .v_flex()
+        .font_family(mono(cx))
+        .text_size(code_size(cx));
+    if all {
         for (group_index, group) in group_frames(frames).into_iter().enumerate() {
             match group {
-                FrameGroup::Frame(i) => {
-                    list = list.child(frame_row(tab, i, false, link, muted, cx))
-                }
+                FrameGroup::Frame(i) => list = list.child(frame_row(tab, i, tokens, cx)),
                 FrameGroup::Vendor(range) => {
                     let open = tab.view.open_vendor_groups.contains(&group_index);
-                    let count = range.len();
-                    list = list.child(
-                        div()
-                            .id(ElementId::Name(format!("vendor-{group_index}").into()))
-                            .text_color(muted)
-                            .cursor_pointer()
-                            .child(format!(
-                                "{} {count} vendor frame{}",
-                                if open { "▾" } else { "▸" },
-                                if count == 1 { "" } else { "s" }
-                            ))
-                            .on_click(cx.listener(move |tab, _, _, cx| {
-                                if !tab.view.open_vendor_groups.remove(&group_index) {
-                                    tab.view.open_vendor_groups.insert(group_index);
-                                }
-                                cx.notify();
-                            })),
-                    );
+                    list = list.child(vendor_row(
+                        ElementId::Name(format!("vendor-{group_index}").into()),
+                        range.len(),
+                        open,
+                        tokens,
+                        cx.listener(move |tab, _, _, cx| {
+                            if !tab.view.open_vendor_groups.remove(&group_index) {
+                                tab.view.open_vendor_groups.insert(group_index);
+                            }
+                            cx.notify();
+                        }),
+                    ));
                     if open {
                         for i in range {
-                            list = list.child(frame_row(tab, i, true, link, muted, cx));
+                            list = list.child(frame_row(tab, i, tokens, cx));
                         }
                     }
                 }
             }
         }
-        card = card.child(list);
+    } else {
+        for (i, _) in frames.iter().enumerate().filter(|(_, f)| !f.vendor) {
+            list = list.child(frame_row(tab, i, tokens, cx));
+        }
+        if vendor > 0 {
+            list = list.child(vendor_row(
+                "vendor-all".into(),
+                vendor,
+                false,
+                tokens,
+                cx.listener(|tab, _, _, cx| {
+                    tab.view.all_frames = true;
+                    cx.notify();
+                }),
+            ));
+        }
     }
-    if let Some(previous) = &exception.previous {
-        card = card.child(div().text_sm().text_color(muted).child(format!(
-            "Caused by {}: {}",
-            previous.class, previous.message
-        )));
-    }
-    card.into_any_element()
+    div()
+        .v_flex()
+        .border_t_1()
+        .border_color(tokens.border)
+        .child(
+            div()
+                .h_flex()
+                .gap_2()
+                .px_3()
+                .h(theme::PANE_HEADER)
+                .text_size(theme::META_TEXT)
+                .child(div().font_semibold().child("Stack"))
+                .child(div().text_color(tokens.muted).child(match app_frames {
+                    1 => "1 app frame".to_owned(),
+                    n => format!("{n} app frames"),
+                }))
+                .child(div().flex_1())
+                .child(toggle(FRAMES_APP_ID, "App", false, cx))
+                .child(toggle(FRAMES_ALL_ID, "All", true, cx)),
+        )
+        .child(list)
+        .into_any_element()
+}
+
+fn vendor_row(
+    id: ElementId,
+    count: usize,
+    open: bool,
+    tokens: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let text = if count == 1 {
+        "1 vendor frame".to_owned()
+    } else {
+        format!("{count} vendor frames")
+    };
+    div()
+        .id(id)
+        .h_flex()
+        .gap_2()
+        .h(px(28.))
+        .px_3()
+        .text_size(theme::META_TEXT)
+        .text_color(tokens.muted)
+        .cursor_pointer()
+        .hover(|s| s.text_color(tokens.fg))
+        .child(theme::icon(
+            if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            },
+            px(12.),
+        ))
+        .child(text.clone())
+        .on_click(on_click)
+        .test_support()
+        .aria_label(text)
+        .into_any_element()
 }
 
 /// PHP's pseudo file name for eval'd code (the runner itself).
@@ -626,41 +846,66 @@ fn is_runner_file(file: &str) -> bool {
     file.contains("eval()'d code")
 }
 
-fn frame_row(
-    tab: &Tab,
-    index: usize,
-    vendor: bool,
-    link: Hsla,
-    muted: Hsla,
-    cx: &mut Context<Tab>,
-) -> Stateful<Div> {
+fn frame_row(tab: &Tab, index: usize, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElement {
     let frame = &tab.run.error.as_ref().expect("error card").exception.frames[index];
-    let location = match (frame.editor_line, &frame.file, frame.line) {
-        (Some(line), _, _) => format!("line {line}"),
-        (None, Some(file), Some(line)) => {
-            format!("{}:{line}", short_path(file, tab.spec_project()))
+    let file = frame.file.as_deref().filter(|f| !is_runner_file(f));
+    let (call, place) = match (frame.editor_line, file, frame.line) {
+        (Some(line), None, _) => (
+            "your code".to_owned(),
+            Some((format!("editor line {line}"), Place::Editor(line))),
+        ),
+        (_, Some(file), Some(line)) => {
+            let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+            (
+                frame.call.clone(),
+                Some((format!("{name}:{line}"), Place::File(file.to_owned(), line))),
+            )
         }
-        _ => String::new(),
+        _ => (frame.call.clone(), None),
+    };
+    let label = match &place {
+        Some((text, _)) => format!("{call} {text}"),
+        None => call.clone(),
     };
     let mut row = div()
-        .id(ElementId::Name(format!("frame-{index}").into()))
+        .id(frame_id(index))
         .h_flex()
-        .gap_2()
-        .pl(px(if vendor { 12. } else { 0. }))
-        .child(div().child(frame.call.clone()))
-        .child(div().text_color(muted).child(location));
-    if vendor {
-        row = row.opacity(0.6);
-    }
-    if frame.editor_line.is_none()
-        && let (Some(file), Some(line)) = (frame.file.clone(), frame.line)
-    {
+        .gap_3()
+        .h(px(28.))
+        .px_3()
+        .when(frame.vendor, |s| s.text_color(tokens.muted))
+        .hover(|s| s.bg(tokens.surface_2))
+        .child(
+            div()
+                .w(px(20.))
+                .flex_none()
+                .text_color(tokens.subtle)
+                .child(index.to_string()),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(call));
+    if let Some((text, place)) = place {
+        let icon = match place {
+            Place::Editor(_) => IconName::Code,
+            Place::File(..) => IconName::ExternalLink,
+        };
         row = row
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme::META_TEXT)
+                    .text_color(tokens.muted)
+                    .underline()
+                    .child(text),
+            )
+            .child(
+                div()
+                    .text_color(tokens.muted)
+                    .child(theme::icon(icon, theme::ICON)),
+            )
             .cursor_pointer()
-            .hover(move |style| style.text_color(link))
-            .on_click(cx.listener(move |tab, _, _, _| tab.open_in_editor(&file, line)));
+            .on_click(cx.listener(move |tab, _, window, cx| go_to(tab, &place, window, cx)));
     }
-    row
+    row.test_support().aria_label(label).into_any_element()
 }
 
 pub fn card_element_id(name: &str, card: usize) -> ElementId {
@@ -922,7 +1167,7 @@ fn card_header(
     } else {
         card_element_id("copy-card", index)
     };
-    if let Some(table) = table.filter(|t| mode == CardMode::Table && t.selected.is_some()) {
+    if table.is_some_and(|t| mode == CardMode::Table && t.selected.is_some()) {
         head = head.child(
             header_button(
                 table_button_id(index, "copy-row"),
@@ -1959,4 +2204,33 @@ fn output_section(tab: &Tab, cx: &mut Context<Tab>) -> Div {
             .child(stream);
     }
     section
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{columns_beyond, editor_name, excerpt};
+    use gpui_kit::px;
+
+    #[test]
+    fn editor_names_come_from_the_url_scheme() {
+        assert_eq!(editor_name("phpstorm://open?file={file}"), "PhpStorm");
+        assert_eq!(editor_name("vscode://file/{file}:{line}"), "VS Code");
+        assert_eq!(editor_name("whatever"), "editor");
+    }
+
+    #[test]
+    fn excerpts_surround_the_hit_line() {
+        let text = "a\nb\nc\nd\ne";
+        let lines: Vec<u32> = excerpt(text, 3).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(lines, [1, 2, 3, 4]);
+        assert_eq!(excerpt(text, 1).len(), 2);
+    }
+
+    #[test]
+    fn columns_past_the_edge_are_counted() {
+        let widths = [px(100.), px(100.), px(100.)];
+        assert_eq!(columns_beyond(&widths, px(250.), px(0.)), 1);
+        assert_eq!(columns_beyond(&widths, px(150.), px(0.)), 2);
+        assert_eq!(columns_beyond(&widths, px(150.), px(150.)), 0);
+    }
 }
