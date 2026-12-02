@@ -1,5 +1,6 @@
 //! Debounced project file watching, used to throw away a warm worker that booted old code.
 
+use notify::event::ModifyKind;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -46,6 +47,21 @@ pub fn is_ignored(root: &Path, path: &Path) -> bool {
             .any(|ext| name.ends_with(&format!(".{ext}")))
 }
 
+/// Whether `event` can change what a fresh boot sees. Windows reports a folder as modified when
+/// its timestamps change (files inside it read or written); changes to the files themselves
+/// arrive as their own events.
+fn is_relevant(root: &Path, event: &notify::Event) -> bool {
+    match event.kind {
+        EventKind::Access(_) => false,
+        EventKind::Modify(ModifyKind::Name(_)) => event.paths.iter().any(|p| !is_ignored(root, p)),
+        EventKind::Modify(_) => event
+            .paths
+            .iter()
+            .any(|p| !is_ignored(root, p) && !p.is_dir()),
+        _ => event.paths.iter().any(|p| !is_ignored(root, p)),
+    }
+}
+
 /// Watches a project until dropped. `on_change` runs on the first relevant change of a burst,
 /// `on_settled` once the burst has been quiet for the debounce period.
 pub struct ProjectWatcher {
@@ -64,14 +80,9 @@ impl ProjectWatcher {
         let filter_root = root.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                let Ok(event) = event else {
-                    return;
-                };
-                if matches!(event.kind, EventKind::Access(_)) {
-                    return;
-                }
-                if event.paths.iter().any(|p| !is_ignored(&filter_root, p)) {
-                    eprintln!("watch event under {}: {event:?}", filter_root.display());
+                if let Ok(event) = event
+                    && is_relevant(&filter_root, &event)
+                {
                     let _ = tx.send(());
                 }
             })?;
@@ -143,6 +154,30 @@ mod tests {
         ] {
             assert!(!is_ignored(root, Path::new(watched)), "{watched}");
         }
+    }
+
+    #[test]
+    fn folder_timestamp_changes_are_not_relevant() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/Foo.php"), "<?php").unwrap();
+        let event = |kind, path: &str| notify::Event::new(kind).add_path(root.join(path));
+        let modify = EventKind::Modify(ModifyKind::Any);
+        assert!(!is_relevant(root, &event(modify, "src")));
+        assert!(is_relevant(root, &event(modify, "src/Foo.php")));
+        assert!(is_relevant(
+            root,
+            &event(
+                EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any)),
+                "src"
+            )
+        ));
+        assert!(is_relevant(
+            root,
+            &event(EventKind::Create(notify::event::CreateKind::Folder), "src")
+        ));
+        assert!(!is_relevant(root, &event(modify, "vendor/x.php")));
     }
 
     fn wait_for(what: impl Fn() -> bool) -> bool {
