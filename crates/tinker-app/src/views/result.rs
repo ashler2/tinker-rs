@@ -836,7 +836,9 @@ fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> AnyEleme
                 .on_click(cx.listener(move |tab, _, _, cx| {
                     cx.stop_propagation();
                     tab.follow_ref(id, cx);
-                })),
+                }))
+                .test_support()
+                .aria_label(row.text.clone()),
         ),
         None => line.child(text),
     };

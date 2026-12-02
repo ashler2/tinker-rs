@@ -818,3 +818,26 @@ fn long_arrays_page_with_show_more(cx: &mut TestAppContext) {
         "Show 100 more (4800 hidden)"
     );
 }
+
+#[gpui_kit::test]
+fn a_ref_link_highlights_and_opens_its_target(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(
+        cx,
+        "<?php\n$o = new stdClass;\n$o->n = 1;\n['a' => [[$o]], 'b' => 1, 'c' => 2, 'd' => $o]",
+    );
+    let tab = h.tab(cx);
+    let target_open = |cx: &mut TestAppContext| {
+        tab.read_with(cx, |tab, _| {
+            let expansion = tab.view.expansions.get(&0).cloned().unwrap_or_default();
+            crate::value_tree::rows(&tab.run.cards[0].value, &expansion)
+                .iter()
+                .any(|r| r.path == "0/0/0/0")
+        })
+    };
+    assert!(!target_open(cx));
+    h.click(cx, "ref-0-0/3");
+    assert!(target_open(cx));
+    let highlighted = tab.read_with(cx, |tab, _| tab.view.highlighted);
+    assert!(highlighted.is_some());
+}
