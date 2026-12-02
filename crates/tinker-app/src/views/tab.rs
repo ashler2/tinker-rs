@@ -150,6 +150,7 @@ const COMPLETIONS_STALE: Duration = Duration::from_secs(30);
 pub enum TabEvent {
     Edited,
     HistoryRecorded,
+    OpenInNewTab(String),
 }
 
 /// One editor with its own target, session and results.

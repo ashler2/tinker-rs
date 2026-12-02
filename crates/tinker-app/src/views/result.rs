@@ -438,7 +438,9 @@ fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
         list.push(value_card(tab, index, card, cx));
     }
     if run.is_empty() {
-        list.push(empty_state(tab, cx));
+        list.push(
+            crate::views::sandbox::empty_state(tab, cx).unwrap_or_else(|| empty_state(tab, cx)),
+        );
     }
     list
 }

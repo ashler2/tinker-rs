@@ -8,6 +8,7 @@ mod layout;
 mod output;
 mod results;
 mod runs;
+mod sandbox;
 mod sidebar;
 
 use crate::persist::{SavedTab, SavedWorkspace};

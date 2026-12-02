@@ -2,6 +2,7 @@ pub mod header;
 pub mod palette;
 pub mod panels;
 pub mod result;
+pub mod sandbox;
 pub mod sidebar;
 pub mod status_bar;
 pub mod tab;

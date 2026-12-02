@@ -211,14 +211,22 @@ impl Workspace {
             tab
         });
         cx.observe(&tab, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&tab, |this, tab, event: &TabEvent, cx| match event {
-            TabEvent::Edited => this.tab_edited(tab, cx),
-            TabEvent::HistoryRecorded => {
-                if this.sidebar && this.active_tab() == &tab {
-                    this.refresh_lists(cx);
+        cx.subscribe_in(
+            &tab,
+            window,
+            |this, tab, event: &TabEvent, window, cx| match event {
+                TabEvent::Edited => this.tab_edited(tab.clone(), cx),
+                TabEvent::HistoryRecorded => {
+                    if this.sidebar && this.active_tab() == tab {
+                        this.refresh_lists(cx);
+                    }
                 }
-            }
-        })
+                TabEvent::OpenInNewTab(code) => {
+                    let spec = tab.read(cx).spec.clone();
+                    this.add_tab(spec, code, window, cx);
+                }
+            },
+        )
         .detach();
         self.tabs.push(tab.clone());
         tab
@@ -375,7 +383,8 @@ impl Workspace {
             touch_recent(self.runtime.storage(), project.clone(), cx);
         }
         if new_tab {
-            self.add_tab(spec, NEW_TAB_CODE, window, cx);
+            let code = crate::views::sandbox::new_tab_code(&spec, NEW_TAB_CODE, cx);
+            self.add_tab(spec, &code, window, cx);
         } else {
             self.active_tab()
                 .update(cx, |tab, cx| tab.set_spec(spec, cx));
