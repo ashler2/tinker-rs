@@ -224,6 +224,64 @@ fn slash_filters_and_escape_clears(cx: &mut TestAppContext) {
     assert_eq!(h.tab(cx).read_with(cx, |tab, _| tab.key_card()), Some(0));
 }
 
+fn key_words(h: &Harness, cx: &mut TestAppContext) -> Vec<String> {
+    h.label(cx, KEY_STRIP_ID)
+        .split(", ")
+        .map(|hint| hint.split_once(" (").unwrap().0.to_owned())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_key_strip_lists_only_keys_that_apply(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(cx, "<?php\ndump(1);\n[['id' => 1], ['id' => 2]]");
+    h.press(cx, "secondary-j");
+    assert_eq!(
+        key_words(&h, cx),
+        [
+            "rows", "columns", "copy row", "cards", "filter", "clear", "editor"
+        ]
+    );
+
+    h.press(cx, "[");
+    assert_eq!(key_words(&h, cx), ["cards", "editor"], "a tree card");
+
+    let tab = h.tab(cx);
+    tab.update(cx, |tab, cx| {
+        tab.view.section = Section::Queries;
+        cx.notify();
+    });
+    assert_eq!(key_words(&h, cx), ["editor"]);
+
+    h.run(cx, "<?php\nthrow new Exception('x');");
+    h.press(cx, "secondary-j");
+    tab.update(cx, |tab, cx| {
+        tab.view.section = Section::Result;
+        cx.notify();
+    });
+    assert!(h.present(cx, ERROR_ID));
+    assert_eq!(key_words(&h, cx), ["editor"]);
+}
+
+#[gpui_kit::test]
+fn a_narrow_key_strip_drops_hints_instead_of_clipping(cx: &mut TestAppContext) {
+    use crate::views::result::key_hint_id;
+    use crate::views::tab::EDITOR_WIDTH;
+    let Some(h) = open(cx) else { return };
+    h.run(cx, "<?php\ndump(1);\n[['id' => 1], ['id' => 2]]");
+    h.press(cx, "secondary-j");
+    resize(&h, cx, EDITOR_WIDTH.as_f32() + 440.);
+    let words = key_words(&h, cx);
+    assert!(words.len() < 7, "{words:?}");
+    assert!(words.contains(&"rows".to_owned()) && words.contains(&"editor".to_owned()));
+    assert!(!words.contains(&"clear".to_owned()), "{words:?}");
+    let strip = bounds(&h, cx, KEY_STRIP_ID);
+    for word in &words {
+        let hint = bounds(&h, cx, key_hint_id(word));
+        assert!(hint.right() <= strip.right(), "{word} is cut off");
+    }
+}
+
 fn resize(h: &Harness, cx: &mut TestAppContext, width: f32) {
     cx.simulate_window_resize(h.window.into(), size(px(width), px(800.)));
     for _ in 0..3 {

@@ -237,25 +237,108 @@ fn progress_line(tokens: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-fn key_strip(tokens: &Palette, cx: &App) -> AnyElement {
+/// A key hint in the results key strip; lower `rank` stays longer as the strip narrows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyHint {
+    pub key: String,
+    pub what: &'static str,
+    pub rank: u8,
+}
+
+pub fn key_hint_id(what: &str) -> ElementId {
+    ElementId::Name(format!("key-hint-{what}").into())
+}
+
+/// The keys that do something for what the results show: table keys only on a table card.
+pub fn key_hints(tab: &Tab, cx: &App) -> Vec<KeyHint> {
+    let hint = |key: &str, what, rank| KeyHint {
+        key: key.to_owned(),
+        what,
+        rank,
+    };
     let copy = if cfg!(target_os = "macos") {
         "⌘C"
     } else {
         "Ctrl+C"
     };
+    let mut hints = Vec::new();
+    let cards = if tab.view.section == Section::Result {
+        tab.run.cards.len()
+    } else {
+        0
+    };
+    let table = tab
+        .key_card()
+        .filter(|&card| cards > 0 && tab.card_mode(card) == CardMode::Table);
+    if table.is_some() {
+        hints.push(hint("↑↓", "rows", 1));
+        hints.push(hint("←→", "columns", 5));
+        hints.push(hint(copy, "copy row", 4));
+    }
+    if cards > 1 && tab.view.expanded.is_none() {
+        hints.push(hint("[ ]", "cards", 2));
+    }
+    if table.is_some() {
+        hints.push(hint("/", "filter", 3));
+    }
+    if cards > 0 && tab.view.expanded.is_some() {
+        hints.push(hint("esc", "back", 2));
+    } else if table.is_some() {
+        hints.push(hint("esc", "clear", 6));
+    }
     let editor = crate::app::shortcut("focus_results", cx);
-    let keys = [
-        ("↑↓", "rows"),
-        ("←→", "columns"),
-        (copy, "copy row"),
-        ("[ ]", "cards"),
-        ("/", "filter"),
-        ("esc", "clear"),
-        (editor.as_str(), "editor"),
-    ];
+    if !editor.is_empty() {
+        hints.push(hint(&editor, "editor", 0));
+    }
+    hints
+}
+
+const KEY_STRIP_PADDING: Pixels = px(24.);
+const KEY_HINT_GAP: Pixels = px(16.);
+
+/// Drops the highest-ranked hints until the rest fit in `width`.
+pub fn fit_hints(
+    mut hints: Vec<KeyHint>,
+    width: Pixels,
+    hint_width: impl Fn(&KeyHint) -> Pixels,
+) -> Vec<KeyHint> {
+    let total = |hints: &[KeyHint]| {
+        hints
+            .iter()
+            .fold(KEY_STRIP_PADDING - KEY_HINT_GAP, |sum, h| {
+                sum + hint_width(h) + KEY_HINT_GAP
+            })
+    };
+    while hints.len() > 1 && total(&hints) > width {
+        let worst = hints
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, h)| (h.rank, *i))
+            .map(|(i, _)| i)
+            .unwrap_or_default();
+        hints.remove(worst);
+    }
+    hints
+}
+
+fn key_strip(tab: &Tab, tokens: &Palette, cx: &App) -> AnyElement {
+    let hint_width = |hint: &KeyHint| {
+        text_width(&hint.key, px(11.), FontWeight::NORMAL, cx)
+            + px(14.)
+            + px(8.)
+            + meta_width(hint.what, cx)
+    };
+    let width = tab.results_width(cx).unwrap_or(Pixels::MAX);
+    let hints = fit_hints(key_hints(tab, cx), width, hint_width);
+    let label = hints
+        .iter()
+        .map(|h| format!("{} ({})", h.what, h.key))
+        .collect::<Vec<_>>()
+        .join(", ");
     div()
         .id(KEY_STRIP_ID)
         .test_support()
+        .aria_label(label)
         .h_flex()
         .flex_none()
         .gap_4()
@@ -267,26 +350,24 @@ fn key_strip(tokens: &Palette, cx: &App) -> AnyElement {
         .bg(tokens.surface)
         .text_size(theme::META_TEXT)
         .text_color(tokens.muted)
-        .children(
-            keys.into_iter()
-                .filter(|(key, _)| !key.is_empty())
-                .map(|(key, what)| {
+        .children(hints.into_iter().map(|hint| {
+            div()
+                .id(key_hint_id(hint.what))
+                .test_support()
+                .h_flex()
+                .flex_none()
+                .gap_2()
+                .child(
                     div()
-                        .h_flex()
-                        .flex_none()
-                        .gap_2()
-                        .child(
-                            div()
-                                .px_1p5()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(tokens.border_strong)
-                                .text_size(px(11.))
-                                .child(key.to_owned()),
-                        )
-                        .child(what)
-                }),
-        )
+                        .px_1p5()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(tokens.border_strong)
+                        .text_size(px(11.))
+                        .child(hint.key),
+                )
+                .child(hint.what)
+        }))
         .into_any_element()
 }
 
@@ -328,7 +409,7 @@ pub fn result_panel(
                 .gap_2()
                 .children(body),
         )
-        .when(focused, |s| s.child(key_strip(&tokens, cx)))
+        .when(focused, |s| s.child(key_strip(tab, &tokens, cx)))
 }
 
 fn summary_label(tab: &Tab) -> SharedString {
