@@ -2,5 +2,4 @@
 CLAUDE.md
 .DS_Store
 *.log
-.impeccable/hook.cache.json
-.impeccable/config.local.json
+.impeccable/
