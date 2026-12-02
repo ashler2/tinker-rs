@@ -338,10 +338,10 @@ impl Storage {
                 ));
             }
         }
-        all.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        all.sort_by_key(|s| s.label.to_lowercase());
         let mut global =
             snippets::load_dir(&self.global_snippets_dir(), snippets::SnippetScope::Global);
-        global.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        global.sort_by_key(|s| s.label.to_lowercase());
         all.extend(global);
         all
     }
@@ -438,9 +438,11 @@ mod tests {
         assert_eq!(storage.settings(), Settings::default());
         assert_eq!(storage.settings().run_timeout_secs, 30);
 
-        let mut settings = Settings::default();
-        settings.php = Some("/opt/php".into());
-        settings.font_size = 16.0;
+        let mut settings = Settings {
+            php: Some("/opt/php".into()),
+            font_size: 16.0,
+            ..Settings::default()
+        };
         settings
             .shortcuts
             .insert("run".into(), "secondary-enter".into());
