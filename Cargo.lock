@@ -7191,6 +7191,7 @@ dependencies = [
  "clap",
  "futures",
  "gpui-kit",
+ "lsp-types",
  "open",
  "serde",
  "serde_json",

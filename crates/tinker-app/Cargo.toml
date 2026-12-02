@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 futures = "0.3"
 open = "5"
+lsp-types = { version = "=0.97.0", features = ["proposed"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

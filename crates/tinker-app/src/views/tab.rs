@@ -1,3 +1,5 @@
+use crate::completion::provider::{PhpCompletionProvider, SharedIndex};
+use crate::completion::{Index, sources};
 use crate::run_state::RunState;
 use crate::table::{Sort, TableData};
 use crate::value_tree::{self, Expansion};
@@ -5,13 +7,17 @@ use crate::views::result::result_panel;
 use futures::StreamExt;
 use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, Position};
+use gpui_kit::component::input::{
+    Editor, EditorState, InputEvent, InputState, Position, highlight_characters,
+};
 use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tinker_core::runtime::{
     CancelHandle, Outcome, RunEvent, RunSummary, Runtime, Session, TargetSpec, Timings, WarmState,
 };
@@ -80,6 +86,9 @@ impl ResultView {
     }
 }
 
+/// A run finishing rebuilds the completion index when it is older than this.
+const COMPLETIONS_STALE: Duration = Duration::from_secs(30);
+
 pub enum TabEvent {
     Edited,
 }
@@ -106,6 +115,9 @@ pub struct Tab {
     ticker: Option<Task<()>>,
     /// When Run was pressed, until the results have been painted (for `TINKER_RS_TIMING`).
     run_pressed: Option<std::time::Instant>,
+    pub completions: SharedIndex,
+    completions_built: Option<Instant>,
+    completions_task: Option<Task<()>>,
     _edits: Subscription,
 }
 
@@ -121,10 +133,18 @@ impl Tab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let completions: SharedIndex =
+            Rc::new(RefCell::new(Arc::new(Index::new(sources::keywords()))));
         let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
+            let mut editor = EditorState::new(window, cx)
                 .language("php")
-                .default_value(code.to_owned())
+                .default_value(code.to_owned());
+            let lsp = editor.lsp_mut();
+            lsp.completion_provider = Some(Rc::new(PhpCompletionProvider {
+                index: completions.clone(),
+            }));
+            lsp.set_completion_highlighter(Rc::new(highlight_characters));
+            editor
         });
         let edits = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -151,6 +171,9 @@ impl Tab {
             open_task: None,
             ticker: None,
             run_pressed: None,
+            completions,
+            completions_built: None,
+            completions_task: None,
             _edits: edits,
         };
         if open {
@@ -236,6 +259,7 @@ impl Tab {
                 let session = Arc::new(session);
                 self.session = SessionSlot::Open(session.clone());
                 self.watch_warm(cx);
+                self.refresh_completions(cx);
                 if let Some(code) = self.pending.take() {
                     self.start(session, code, cx);
                 }
@@ -250,6 +274,34 @@ impl Tab {
             }
         }
         cx.notify();
+    }
+
+    /// Rebuilds the completion index for this tab's target off the UI thread.
+    pub fn refresh_completions(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        let info = session.info();
+        let project = info
+            .project
+            .as_ref()
+            .filter(|_| info.local)
+            .map(PathBuf::from);
+        let php = info.local.then(|| PathBuf::from(&info.php));
+        let storage = self.runtime.storage().clone();
+        self.completions_built = Some(Instant::now());
+        let building = cx.background_spawn(async move {
+            sources::build(&sources::Inputs {
+                snippets: storage.snippets(project.as_deref()),
+                cache_dir: storage.cache_dir().join("completion"),
+                project,
+                php,
+            })
+        });
+        self.completions_task = Some(cx.spawn(async move |this, cx| {
+            let index = Arc::new(building.await);
+            let _ = this.update(cx, |tab, _| *tab.completions.borrow_mut() = index);
+        }));
     }
 
     pub fn session(&self) -> Option<&Arc<Session>> {
@@ -379,6 +431,12 @@ impl Tab {
         for event in events {
             if let RunEvent::Finished(summary) = &event {
                 self.cancel = None;
+                if self
+                    .completions_built
+                    .is_some_and(|built| built.elapsed() > COMPLETIONS_STALE)
+                {
+                    self.refresh_completions(cx);
+                }
                 if let Some(session) = self.session().cloned() {
                     let code = code.to_owned();
                     let summary = summary.clone();
