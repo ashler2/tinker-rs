@@ -1,0 +1,462 @@
+//! Wire protocol between core and the PHP runner. Mirrors `php/PROTOCOL.md`.
+//!
+//! Core writes length-prefixed frames to PHP's stdin; PHP writes one JSON event per stdout line,
+//! each prefixed with [`MARKER`]. Lines without the marker are stray output.
+
+use serde::{Deserialize, Serialize};
+
+/// Prefix on every event line PHP writes (ASCII record separator + `TRS `).
+pub const MARKER: &str = "\x1eTRS ";
+
+/// Encodes one stdin frame: `<byte length>\n<bytes>`.
+pub fn frame(body: &[u8]) -> Vec<u8> {
+    let mut out = format!("{}\n", body.len()).into_bytes();
+    out.extend_from_slice(body);
+    out
+}
+
+/// One stdout line from PHP.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Line {
+    Event(Box<Event>),
+    /// Output that bypassed capture (e.g. `fwrite(STDOUT)`), without the trailing newline.
+    Raw(String),
+    /// A marked line that didn't parse; kept so callers can report it.
+    Invalid {
+        line: String,
+        error: String,
+    },
+}
+
+pub fn parse_line(line: &str) -> Line {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    match line.strip_prefix(MARKER) {
+        None => Line::Raw(line.to_owned()),
+        Some(json) => match serde_json::from_str(json) {
+            Ok(event) => Line::Event(Box::new(event)),
+            Err(error) => Line::Invalid {
+                line: line.to_owned(),
+                error: error.to_string(),
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------- core -> PHP
+
+/// Messages core sends after the runner script.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    /// First message: what to boot.
+    Config(Config),
+    /// Second message: the editor code (with or without `<?php`).
+    Run { code: String },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    /// Project root on the target machine; `None` runs plain PHP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Force a driver (`laravel`, `testbench`, `composer`, `bare`) instead of detecting one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub limits: Limits,
+}
+
+/// Serialiser limits. Anything cut short is flagged `truncated`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    pub max_depth: u32,
+    pub max_items: u32,
+    pub max_string: u32,
+    /// Node budget per value tree.
+    pub max_nodes: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_depth: 10,
+            max_items: 200,
+            max_string: 10_000,
+            max_nodes: 5_000,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- PHP -> core
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Ready(Ready),
+    /// Captured user output (echo, print, var_dump...), in order with the other events.
+    Output {
+        text: String,
+    },
+    Dump(Dump),
+    Query(Query),
+    Warning(Warning),
+    /// Value of the last expression (or of an explicit top-level `return`).
+    Result {
+        value: Node,
+    },
+    Error(ErrorEvent),
+    Done(Done),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ready {
+    /// `laravel`, `testbench`, `composer` or `bare`.
+    pub driver: String,
+    pub framework: Option<Framework>,
+    /// PHP_VERSION, e.g. `8.4.12`.
+    pub php: String,
+    /// From runner start to ready (excludes PHP process start-up).
+    pub boot_ms: f64,
+    pub project: Option<String>,
+    pub pid: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Framework {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Dump {
+    pub value: Node,
+    /// Named-argument label, `dump(user: $u)`.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Editor line that (directly or through project code) made the call.
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// Call site when `dump()` is in a project file rather than the editor.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub file_line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Query {
+    pub sql: String,
+    /// SQL with bindings substituted, when the framework supports it.
+    #[serde(default)]
+    pub raw_sql: Option<String>,
+    pub bindings: Vec<Node>,
+    pub time_ms: f64,
+    #[serde(default)]
+    pub connection: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Warning {
+    /// `warning`, `notice`, `deprecated` or `error`.
+    pub level: String,
+    pub message: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub editor_line: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Boot,
+    Run,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ErrorEvent {
+    pub phase: Phase,
+    /// A PHP fatal error (no exception object; no frames).
+    pub fatal: bool,
+    pub exception: Exception,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Exception {
+    pub class: String,
+    pub message: String,
+    pub code: String,
+    /// Set when thrown outside the editor code.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    /// Where in the editor: the throw site, or the editor line that called into the throwing code.
+    #[serde(default)]
+    pub editor_line: Option<u32>,
+    #[serde(default)]
+    pub frames: Vec<StackFrame>,
+    #[serde(default)]
+    pub previous: Option<Box<Exception>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StackFrame {
+    /// `Class->method`, `Class::method` or `function`.
+    pub call: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub editor_line: Option<u32>,
+    #[serde(default)]
+    pub vendor: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoneStatus {
+    Ok,
+    Error,
+    /// The code called `exit()` / `dd()`.
+    Exit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Done {
+    pub status: DoneStatus,
+    /// Time spent in the editor code only.
+    pub duration_ms: f64,
+    /// Peak memory during the run, in bytes (PHP 8.2+; whole process before that).
+    pub memory_peak: u64,
+}
+
+// ---------------------------------------------------------------- value tree
+
+/// A serialised PHP value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Node {
+    Null,
+    Bool {
+        v: bool,
+    },
+    Int {
+        v: i64,
+    },
+    /// PHP's own representation (`1.5`, `1.0E+25`, `INF`, `NAN`).
+    Float {
+        v: String,
+    },
+    String {
+        v: String,
+        /// Length in bytes of the full string.
+        len: usize,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Array(Items),
+    Collection {
+        class: String,
+        id: u64,
+        #[serde(flatten)]
+        items: Items,
+    },
+    Model {
+        class: String,
+        id: u64,
+        exists: bool,
+        attributes: Vec<Item>,
+        relations: Vec<Item>,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Object {
+        class: String,
+        id: u64,
+        props: Vec<Prop>,
+        #[serde(default)]
+        truncated: bool,
+    },
+    /// An object already shown elsewhere in this tree (cycle or repeat), by `id`.
+    Ref {
+        class: String,
+        id: u64,
+    },
+    Closure {
+        id: u64,
+        /// Parameter list, e.g. `int $a, ...$rest`.
+        params: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        file: Option<String>,
+        #[serde(default)]
+        line: Option<u32>,
+        #[serde(default)]
+        editor_line: Option<u32>,
+        /// Class of the bound `$this`.
+        #[serde(default)]
+        this: Option<String>,
+    },
+    Enum {
+        class: String,
+        case: String,
+        #[serde(default)]
+        value: Option<Box<Node>>,
+    },
+    #[serde(rename = "datetime")]
+    DateTime {
+        class: String,
+        /// `Y-m-d H:i:s.u`
+        v: String,
+        tz: String,
+    },
+    Resource {
+        kind: String,
+        id: i64,
+    },
+}
+
+/// Contents of an array or collection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Items {
+    /// Full element count (`items` may be shorter when truncated).
+    pub count: usize,
+    /// Keys are 0..n in order.
+    pub list: bool,
+    pub items: Vec<Item>,
+    #[serde(default)]
+    pub truncated: bool,
+    /// Present when every row is an array/model/stdClass with the same keys.
+    #[serde(default)]
+    pub table: Option<Table>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub k: Key,
+    pub v: Node,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Key {
+    Int(i64),
+    Str(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Prop {
+    pub name: String,
+    pub vis: Visibility,
+    /// Declaring class of a private property inherited from a parent.
+    #[serde(default)]
+    pub owner: Option<String>,
+    pub v: Node,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    Public,
+    Protected,
+    Private,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    pub columns: Vec<String>,
+}
+
+impl Node {
+    /// Child items of an array or collection.
+    pub fn items(&self) -> Option<&Items> {
+        match self {
+            Node::Array(items) | Node::Collection { items, .. } => Some(items),
+            _ => None,
+        }
+    }
+
+    /// Looks up an array/collection item, model attribute/relation or object property by key.
+    pub fn get(&self, key: &str) -> Option<&Node> {
+        fn find<'a>(items: &'a [Item], key: &str) -> Option<&'a Node> {
+            items
+                .iter()
+                .find(|item| match &item.k {
+                    Key::Str(k) => k == key,
+                    Key::Int(i) => i.to_string() == key,
+                })
+                .map(|item| &item.v)
+        }
+        match self {
+            Node::Array(items) | Node::Collection { items, .. } => find(&items.items, key),
+            Node::Model {
+                attributes,
+                relations,
+                ..
+            } => find(attributes, key).or_else(|| find(relations, key)),
+            Node::Object { props, .. } => props.iter().find(|p| p.name == key).map(|p| &p.v),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_length_prefixed() {
+        assert_eq!(frame(b"{\"a\":1}"), b"7\n{\"a\":1}");
+        assert_eq!(frame("é".as_bytes()), "2\né".as_bytes());
+    }
+
+    #[test]
+    fn unmarked_lines_are_raw() {
+        assert_eq!(parse_line("hello\n"), Line::Raw("hello".into()));
+    }
+
+    #[test]
+    fn parses_events_and_nested_nodes() {
+        let line = format!(
+            "{MARKER}{}",
+            r#"{"type":"result","value":{"t":"collection","class":"C","id":3,"count":1,"list":true,"items":[{"k":0,"v":{"t":"array","count":1,"list":false,"items":[{"k":"a","v":{"t":"float","v":"1.5"}}],"table":null}}],"table":{"columns":["a"]}}}"#
+        );
+        let Line::Event(event) = parse_line(&line) else {
+            panic!("expected event");
+        };
+        let Event::Result { value } = *event else {
+            panic!("expected result");
+        };
+        let items = value.items().unwrap();
+        assert_eq!(items.table.as_ref().unwrap().columns, vec!["a"]);
+        assert_eq!(
+            value.get("0").unwrap().get("a"),
+            Some(&Node::Float { v: "1.5".into() })
+        );
+    }
+
+    #[test]
+    fn bad_marked_lines_are_invalid() {
+        assert!(matches!(
+            parse_line(&format!("{MARKER}{{nope")),
+            Line::Invalid { .. }
+        ));
+    }
+
+    #[test]
+    fn requests_serialise_with_type_tag() {
+        let json = serde_json::to_value(Request::Run { code: "1".into() }).unwrap();
+        assert_eq!(json, serde_json::json!({"type": "run", "code": "1"}));
+        let json = serde_json::to_value(Request::Config(Config::default())).unwrap();
+        assert_eq!(json["type"], "config");
+        assert_eq!(json["limits"]["max_depth"], 10);
+    }
+}

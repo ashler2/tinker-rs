@@ -3,6 +3,8 @@
 //! For now this only holds a stub runner so the app and `--smoke` mode have
 //! something to call; the real PHP runner replaces [`run_stub`].
 
+pub mod protocol;
+
 use serde::Serialize;
 use std::path::PathBuf;
 
