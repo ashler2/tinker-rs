@@ -194,7 +194,10 @@ impl Workspace {
                 window,
                 cx,
             );
-            tab.update(cx, |tab, _| tab.title = saved_tab.title.clone());
+            tab.update(cx, |tab, _| {
+                tab.title = saved_tab.title.clone();
+                tab.restore_pins(&saved_tab.pinned_runs);
+            });
         }
         workspace.active = active;
         workspace.focus_editor(window, cx);
@@ -222,6 +225,7 @@ impl Workspace {
             window,
             |this, tab, event: &TabEvent, window, cx| match event {
                 TabEvent::Edited => this.tab_edited(tab.clone(), cx),
+                TabEvent::PinsChanged => this.schedule_save(cx),
                 TabEvent::HistoryRecorded => {
                     if this.sidebar && this.active_tab() == tab {
                         this.refresh_lists(cx);
@@ -353,7 +357,10 @@ impl Workspace {
                 .iter()
                 .map(|tab| {
                     let tab = tab.read(cx);
-                    SavedTab::new(&tab.spec, &tab.code(cx), tab.title.as_deref())
+                    SavedTab {
+                        pinned_runs: tab.saved_pins(),
+                        ..SavedTab::new(&tab.spec, &tab.code(cx), tab.title.as_deref())
+                    }
                 })
                 .collect(),
             active: self.active,

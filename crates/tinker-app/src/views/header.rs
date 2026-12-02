@@ -199,7 +199,7 @@ impl Workspace {
             Some(connection) => format!("{name} {connection}"),
             None => name.clone(),
         };
-        let running = tab.run.is_running();
+        let running = tab.is_running();
         let dirty = tab.is_dirty(cx);
         let group: SharedString = format!("tab-group-{index}").into();
 

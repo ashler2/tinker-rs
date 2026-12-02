@@ -5,7 +5,8 @@ use crate::app::{
 use crate::completion::hover::PhpHoverProvider;
 use crate::completion::provider::{PhpCompletionProvider, SharedIndex, SharedSession};
 use crate::completion::{Index, sources};
-use crate::run_state::RunState;
+use crate::persist::SavedRun;
+use crate::run_state::{RunRecord, RunState};
 use crate::table::{Sort, TableData};
 use crate::theme;
 use crate::value_tree::{self, Expansion};
@@ -25,7 +26,7 @@ use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -149,6 +150,8 @@ const COMPLETIONS_STALE: Duration = Duration::from_secs(30);
 
 pub enum TabEvent {
     Edited,
+    /// A run was pinned or unpinned.
+    PinsChanged,
     HistoryRecorded,
     OpenInNewTab(String),
 }
@@ -165,9 +168,18 @@ pub struct Tab {
     pub session: SessionSlot,
     /// The session's warm worker, as last reported by [`Session::watch_worker`].
     warm: WarmState,
+    /// The shown run's state (its record holds an empty one meanwhile).
     pub run: RunState,
     pub view: ResultView,
-    ran_code: String,
+    /// Oldest first; at most [`MAX_RUNS`] unpinned.
+    pub runs: VecDeque<RunRecord>,
+    /// Views of runs not being shown.
+    views: HashMap<u32, ResultView>,
+    /// The run in `run`/`view`.
+    pub shown: Option<u32>,
+    /// An older run the user picked; `None` follows the latest.
+    pub viewing: Option<u32>,
+    next_number: u32,
     run_id: u64,
     cancel: Option<CancelHandle>,
     pending: Option<String>,
@@ -253,7 +265,11 @@ impl Tab {
             warm: WarmState::Booting,
             run: RunState::default(),
             view: ResultView::default(),
-            ran_code: String::new(),
+            runs: VecDeque::new(),
+            views: HashMap::new(),
+            shown: None,
+            viewing: None,
+            next_number: 1,
             run_id: 0,
             cancel: None,
             pending: None,
@@ -313,9 +329,10 @@ impl Tab {
         }
         self.run_id += 1;
         self.run_task = None;
-        self.pending = None;
-        self.run = RunState::default();
-        self.view.reset();
+        if self.is_running() {
+            self.pending = None;
+            self.deliver(cancelled(), cx);
+        }
         self.session = SessionSlot::Closed;
         self.worker_task = None;
         *self.completion_session.borrow_mut() = None;
@@ -369,7 +386,7 @@ impl Tab {
                 self.session = SessionSlot::Failed(reason.clone());
                 self.warm = WarmState::Failed(reason.clone());
                 if self.pending.take().is_some() {
-                    self.finish_without_php(reason);
+                    self.finish_without_php(reason, cx);
                 }
             }
         }
@@ -430,35 +447,180 @@ impl Tab {
             .or(self.spec.project.as_deref())
     }
 
-    /// The code that was last run.
+    /// The code of the run being shown.
     pub fn ran_code(&self) -> String {
-        self.ran_code.clone()
+        self.shown
+            .and_then(|n| self.record(n))
+            .map(|r| r.code.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn record(&self, number: u32) -> Option<&RunRecord> {
+        self.runs.iter().find(|r| r.number == number)
+    }
+
+    fn record_mut(&mut self, number: u32) -> Option<&mut RunRecord> {
+        self.runs.iter_mut().find(|r| r.number == number)
+    }
+
+    pub fn latest(&self) -> Option<&RunRecord> {
+        self.runs.back()
+    }
+
+    /// A run's state, wherever it is kept.
+    pub fn state_of(&self, number: u32) -> Option<&RunState> {
+        if self.shown == Some(number) {
+            return Some(&self.run);
+        }
+        self.record(number).map(|r| &r.state)
+    }
+
+    fn state_of_mut(&mut self, number: u32) -> Option<&mut RunState> {
+        if self.shown == Some(number) {
+            return Some(&mut self.run);
+        }
+        self.record_mut(number).map(|r| &mut r.state)
+    }
+
+    /// The newest run's state.
+    pub fn latest_state(&self) -> Option<&RunState> {
+        self.state_of(self.latest()?.number)
+    }
+
+    /// The newest run is still going.
+    pub fn is_running(&self) -> bool {
+        self.latest_state().is_some_and(RunState::is_running)
+    }
+
+    /// The previous run, dimmed while the newest one hasn't sent anything yet.
+    pub fn stale(&self) -> Option<(u32, u32)> {
+        let latest = self.latest()?;
+        let shown = self.shown?;
+        (self.viewing.is_none() && !latest.heard && shown != latest.number)
+            .then_some((shown, latest.number))
+    }
+
+    /// Shows run `number` with the view state it had.
+    pub fn show_run(&mut self, number: u32, cx: &mut Context<Self>) {
+        if self.record(number).is_none() {
+            return;
+        }
+        self.viewing = (self.latest().map(|r| r.number) != Some(number)).then_some(number);
+        if self.shown == Some(number) {
+            cx.notify();
+            return;
+        }
+        let section = self.view.section;
+        if let Some(shown) = self.shown.take() {
+            let state = std::mem::take(&mut self.run);
+            let view = std::mem::take(&mut self.view);
+            if let Some(record) = self.record_mut(shown) {
+                record.state = state;
+                self.views.insert(shown, view);
+            }
+        }
+        let record = self.record_mut(number).expect("record checked above");
+        self.run = std::mem::take(&mut record.state);
+        self.view = self.views.remove(&number).unwrap_or_default();
+        self.view.section = section;
+        self.shown = Some(number);
+        self.set_diagnostics(cx);
+        cx.notify();
+    }
+
+    pub fn back_to_latest(&mut self, cx: &mut Context<Self>) {
+        if let Some(latest) = self.latest().map(|r| r.number) {
+            self.show_run(latest, cx);
+        }
+    }
+
+    /// Puts the viewed run's code back in the editor.
+    pub fn restore_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(code) = self.viewing.and_then(|n| self.record(n)).map(|r| r.code.clone()) {
+            self.set_code(&code, window, cx);
+        }
+    }
+
+    /// Pins the shown run on `card`, or unpins it when that card is already pinned.
+    pub fn toggle_pin(&mut self, card: usize, cx: &mut Context<Self>) {
+        if let Some(number) = self.shown {
+            self.set_pin(number, card, cx);
+        }
+    }
+
+    fn set_pin(&mut self, number: u32, card: usize, cx: &mut Context<Self>) {
+        if let Some(record) = self.record_mut(number) {
+            record.pinned = (record.pinned != Some(card)).then_some(card);
+            cx.emit(TabEvent::PinsChanged);
+            cx.notify();
+        }
+    }
+
+    pub fn unpin(&mut self, number: u32, cx: &mut Context<Self>) {
+        if let Some(card) = self.record(number).and_then(|r| r.pinned) {
+            self.set_pin(number, card, cx);
+        }
+    }
+
+    /// Pinned runs as saved with the tab.
+    pub fn saved_pins(&self) -> Vec<SavedRun> {
+        self.runs
+            .iter()
+            .filter(|r| r.pinned.is_some())
+            .filter_map(|r| Some(r.to_saved(self.state_of(r.number)?)))
+            .collect()
+    }
+
+    /// Puts saved pinned runs back in the strip.
+    pub fn restore_pins(&mut self, saved: &[SavedRun]) {
+        for run in saved {
+            if self.record(run.number).is_none() {
+                self.runs.push_back(RunRecord::from_saved(run));
+            }
+        }
+        self.runs.make_contiguous().sort_by_key(|r| r.number);
+        self.next_number = self.runs.back().map_or(1, |r| r.number + 1);
     }
 
     pub fn run(&mut self, cx: &mut Context<Self>) {
         let code = self.code(cx);
-        self.run_code(code, cx);
+        self.run_code(code.clone(), code, cx);
     }
 
     /// Runs only the lines the selection touches (the cursor's line without one).
     pub fn run_selection(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let code = selected_lines(&editor.value(), editor.selected_range());
-        self.run_code(code, cx);
+        let text = self.code(cx);
+        self.run_code(code, text, cx);
     }
 
-    fn run_code(&mut self, code: String, cx: &mut Context<Self>) {
-        if self.run.is_running() {
+    /// Runs run `number`'s code again, leaving the editor as it is.
+    pub fn rerun(&mut self, number: u32, cx: &mut Context<Self>) {
+        if let Some(code) = self.record(number).map(|r| r.code.clone()) {
+            self.run_code(code.clone(), code, cx);
+        }
+    }
+
+    /// Starts a new run of `code`; `text` is the code it is recorded with.
+    fn run_code(&mut self, code: String, text: String, cx: &mut Context<Self>) {
+        if self.is_running() {
             return;
         }
-        let text = self.code(cx);
-        self.ran_code = text.clone();
-        self.baseline = text;
-        self.run = RunState::running();
+        if self.viewing.is_some() {
+            self.back_to_latest(cx);
+        }
+        self.baseline = self.code(cx);
+        let number = self.next_number;
+        self.next_number += 1;
+        self.runs.push_back(RunRecord::new(number, text));
+        self.evict();
+        if self.shown.is_none_or(|n| self.record(n).is_none()) {
+            self.shown = None;
+            self.show_run(number, cx);
+        }
         self.run_pressed = Some(std::time::Instant::now());
         self.start_ticker(cx);
-        self.view.reset();
-        self.set_diagnostics(cx);
         match &self.session {
             SessionSlot::Open(session) => self.start(session.clone(), code, cx),
             SessionSlot::Opening => self.pending = Some(code),
@@ -466,7 +628,7 @@ impl Tab {
                 self.pending = Some(code);
                 self.ensure_open(cx);
             }
-            SessionSlot::Failed(reason) => self.finish_without_php(reason.clone()),
+            SessionSlot::Failed(reason) => self.finish_without_php(reason.clone(), cx),
         }
         cx.notify();
     }
@@ -485,7 +647,7 @@ impl Tab {
                 let running = this
                     .update(cx, |tab, cx| {
                         cx.notify();
-                        tab.run.is_running()
+                        tab.is_running()
                     })
                     .unwrap_or(false);
                 if !running {
@@ -496,7 +658,7 @@ impl Tab {
     }
 
     fn report_render_time(&mut self, window: &mut Window) {
-        if self.run.is_running() || !crate::app::timing_enabled() {
+        if self.is_running() || !crate::app::timing_enabled() {
             return;
         }
         let Some(pressed) = self.run_pressed.take() else {
@@ -512,18 +674,62 @@ impl Tab {
         });
     }
 
-    fn finish_without_php(&mut self, reason: String) {
-        self.run.apply(RunEvent::Finished(RunSummary {
-            outcome: Outcome::Failed(reason),
-            timings: Timings::default(),
-            stderr: String::new(),
-            ready: None,
-        }));
+    /// Drops the oldest unpinned runs beyond [`MAX_RUNS`].
+    fn evict(&mut self) {
+        while self.runs.iter().filter(|r| r.pinned.is_none()).count() > MAX_RUNS {
+            let Some(at) = self.runs.iter().position(|r| r.pinned.is_none()) else {
+                break;
+            };
+            if let Some(record) = self.runs.remove(at) {
+                self.views.remove(&record.number);
+                if self.shown == Some(record.number) {
+                    self.shown = None;
+                    self.run = RunState::default();
+                    self.view = ResultView::default();
+                }
+            }
+        }
+    }
+
+    fn finish_without_php(&mut self, reason: String, cx: &mut Context<Self>) {
+        self.deliver(
+            RunEvent::Finished(RunSummary {
+                outcome: Outcome::Failed(reason),
+                timings: Timings::default(),
+                stderr: String::new(),
+                ready: None,
+            }),
+            cx,
+        );
+    }
+
+    /// Applies an app-made event to the newest run.
+    fn deliver(&mut self, event: RunEvent, cx: &mut Context<Self>) {
+        if let Some(number) = self.latest().map(|r| r.number) {
+            self.receive(number, event, cx);
+        }
+    }
+
+    /// Applies `event` to run `number`, showing it once it sends its first output.
+    fn receive(&mut self, number: u32, event: RunEvent, cx: &mut Context<Self>) {
+        let Some(record) = self.record_mut(number) else {
+            return;
+        };
+        if !record.heard && !matches!(event, RunEvent::Started { .. }) {
+            record.heard = true;
+            if self.viewing.is_none() && self.shown != Some(number) {
+                self.show_run(number, cx);
+            }
+        }
+        if let Some(state) = self.state_of_mut(number) {
+            state.apply(event);
+        }
     }
 
     fn start(&mut self, session: Arc<Session>, code: String, cx: &mut Context<Self>) {
         self.run_id += 1;
         let run_id = self.run_id;
+        let number = self.latest().map_or(0, |r| r.number);
         let (tx, mut events) = futures::channel::mpsc::unbounded();
         let timeout = self.timeout.unwrap_or_else(|| session.timeout());
         self.cancel = Some(session.run_with(&code, timeout, move |event| {
@@ -535,7 +741,8 @@ impl Tab {
                 while let Ok(event) = events.try_recv() {
                     batch.push(event);
                 }
-                let applied = this.update(cx, |tab, cx| tab.apply(run_id, batch, &code, cx));
+                let applied =
+                    this.update(cx, |tab, cx| tab.apply(run_id, number, batch, &code, cx));
                 if applied.is_err() {
                     break;
                 }
@@ -543,7 +750,14 @@ impl Tab {
         }));
     }
 
-    fn apply(&mut self, run_id: u64, events: Vec<RunEvent>, code: &str, cx: &mut Context<Self>) {
+    fn apply(
+        &mut self,
+        run_id: u64,
+        number: u32,
+        events: Vec<RunEvent>,
+        code: &str,
+        cx: &mut Context<Self>,
+    ) {
         if run_id != self.run_id {
             return;
         }
@@ -558,9 +772,9 @@ impl Tab {
                 }
                 self.record_history(code, summary, cx);
             }
-            self.run.apply(event);
+            self.receive(number, event, cx);
         }
-        if !self.run.is_running() {
+        if !self.is_running() {
             self.set_diagnostics(cx);
         }
         cx.notify();
@@ -600,12 +814,7 @@ impl Tab {
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
         } else if self.pending.take().is_some() {
-            self.run.apply(RunEvent::Finished(RunSummary {
-                outcome: Outcome::Cancelled,
-                timings: Timings::default(),
-                stderr: String::new(),
-                ready: None,
-            }));
+            self.deliver(cancelled(), cx);
         }
         cx.notify();
     }
@@ -657,7 +866,7 @@ impl Tab {
             }
             SessionSlot::Closed | SessionSlot::Opening => WorkerState::Connecting,
             SessionSlot::Failed(reason) => WorkerState::Failed(reason.clone()),
-            SessionSlot::Open(_) if self.run.is_running() => WorkerState::Running,
+            SessionSlot::Open(_) if self.is_running() => WorkerState::Running,
             SessionSlot::Open(_) => match &self.warm {
                 WarmState::Booting => WorkerState::Warming,
                 WarmState::Ready { .. } | WarmState::Idle => WorkerState::Ready,
@@ -946,7 +1155,7 @@ impl Tab {
             };
             format!(
                 "{}{access}",
-                crate::run_state::card_expression(&self.ran_code, c)
+                crate::run_state::card_expression(&self.ran_code(), c)
             )
         } else {
             let Some(node) = value_tree::node_at(&c.value, path, revealed) else {
@@ -1066,6 +1275,18 @@ impl Tab {
     }
 }
 
+/// Unpinned runs a tab keeps.
+pub const MAX_RUNS: usize = 10;
+
+fn cancelled() -> RunEvent {
+    RunEvent::Finished(RunSummary {
+        outcome: Outcome::Cancelled,
+        timings: Timings::default(),
+        stderr: String::new(),
+        ready: None,
+    })
+}
+
 /// The whole lines `range` touches, after one newline per line above them so error lines
 /// still match the editor.
 pub fn selected_lines(text: &str, range: std::ops::Range<usize>) -> String {
@@ -1173,7 +1394,8 @@ impl Tab {
     }
 
     fn elapsed(&self) -> String {
-        let elapsed = self.run.started.map(|s| s.elapsed()).unwrap_or_default();
+        let started = self.latest_state().and_then(|s| s.started);
+        let elapsed = started.map(|s| s.elapsed()).unwrap_or_default();
         format!("{:.1} s", elapsed.as_secs_f64())
     }
 
@@ -1207,7 +1429,7 @@ impl Tab {
                     .into_any_element(),
             )
             .child(div().flex_1());
-        let button = if self.run.is_running() {
+        let button = if self.is_running() {
             let elapsed = self.elapsed();
             header = header.child(
                 div()

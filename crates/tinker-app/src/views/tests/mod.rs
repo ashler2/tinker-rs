@@ -94,7 +94,10 @@ impl Harness {
         self.set_code(cx, code);
         self.wait_for(cx, |tab| tab.session().is_some());
         self.with_window(cx, |window, cx| window.click(RUN_ID, cx));
-        self.wait_for(cx, |tab| tab.run.status == Status::Finished);
+        self.wait_for(cx, |tab| {
+            tab.latest_state()
+                .is_some_and(|s| s.status == Status::Finished)
+        });
     }
 
     fn present(&self, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) -> bool {
