@@ -141,6 +141,10 @@ fn empty(text: &str, cx: &App) -> Div {
         .child(text.to_owned())
 }
 
+fn code_size(cx: &App) -> Pixels {
+    cx.theme().mono_font_size
+}
+
 fn mono(cx: &App) -> SharedString {
     cx.theme().mono_font_family.clone()
 }
@@ -423,7 +427,7 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
     let body = if tab.view.plain {
         div()
             .font_family(mono(cx))
-            .text_sm()
+            .text_size(code_size(cx))
             .whitespace_normal()
             .children(
                 text.lines()
@@ -432,7 +436,10 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
     } else {
         let expansion = tab.view.expansions.get(&index).cloned().unwrap_or_default();
         let rows = value_tree::rows(&card.value, &expansion);
-        let mut body = div().v_flex().font_family(mono(cx)).text_sm();
+        let mut body = div()
+            .v_flex()
+            .font_family(mono(cx))
+            .text_size(code_size(cx));
         for row in rows {
             body = body.child(tree_row(tab, index, row, cx));
         }
@@ -566,7 +573,12 @@ fn query_row(index: usize, query: &Query, cx: &App) -> AnyElement {
         .rounded_md()
         .border_1()
         .border_color(theme.border)
-        .child(div().font_family(mono(cx)).text_sm().child(sql))
+        .child(
+            div()
+                .font_family(mono(cx))
+                .text_size(code_size(cx))
+                .child(sql),
+        )
         .children(bindings.map(|b| {
             div()
                 .text_xs()
@@ -594,7 +606,11 @@ fn output_section(tab: &Tab, cx: &App) -> Div {
             .map(|line| div().min_h(px(16.)).child(line.replace(' ', "\u{a0}")))
             .collect::<Vec<_>>()
     };
-    let mut section = div().v_flex().gap_2().font_family(mono(cx)).text_sm();
+    let mut section = div()
+        .v_flex()
+        .gap_2()
+        .font_family(mono(cx))
+        .text_size(code_size(cx));
     if !run.output.is_empty() {
         section = section.child(
             div()

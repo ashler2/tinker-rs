@@ -1,4 +1,4 @@
-use crate::views::workspace::{KEY_CONTEXT, Workspace};
+use crate::views::workspace::Workspace;
 use gpui_kit::*;
 use std::time::Instant;
 use tinker_core::runtime::{Runtime, TargetSpec};
@@ -6,28 +6,54 @@ use tinker_core::storage::Storage;
 
 const TIMING_ENV: &str = "TINKER_RS_TIMING";
 
-actions!(tinker, [Run, CancelRun, ClearOutput]);
+actions!(
+    tinker,
+    [
+        Run,
+        CancelRun,
+        ClearOutput,
+        NewTab,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        SelectTab1,
+        SelectTab2,
+        SelectTab3,
+        SelectTab4,
+        SelectTab5,
+        SelectTab6,
+        SelectTab7,
+        SelectTab8,
+        SelectTab9,
+        OpenProject,
+        ShowProjects,
+        ShowHistory,
+        ShowSnippets,
+        SaveSnippet,
+        ShowConnections,
+        ShowSettings,
+        ClosePanel,
+    ]
+);
 
-pub fn shortcut_label(key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("⌘{key}")
-    } else {
-        format!("Ctrl+{key}")
-    }
+/// Shortcut label for a command in the keymap table, with the user's overrides.
+pub fn shortcut(name: &str, cx: &App) -> String {
+    let overrides = cx
+        .try_global::<Shortcuts>()
+        .map(|s| s.0.clone())
+        .unwrap_or_default();
+    crate::keymap::label_for(name, &overrides).unwrap_or_default()
 }
 
-pub fn bind_keys(cx: &mut App) {
-    let context = Some(KEY_CONTEXT);
-    let (run, cancel, clear) = if cfg!(target_os = "macos") {
-        ("cmd-r", "cmd-.", "cmd-k")
-    } else {
-        ("ctrl-r", "ctrl-.", "ctrl-k")
-    };
-    cx.bind_keys([
-        KeyBinding::new(run, Run, context),
-        KeyBinding::new(cancel, CancelRun, context),
-        KeyBinding::new(clear, ClearOutput, context),
-    ]);
+/// The `shortcuts` setting the keymap was bound with.
+pub struct Shortcuts(pub std::collections::BTreeMap<String, String>);
+
+impl Global for Shortcuts {}
+
+pub fn bind_keys(cx: &mut App, storage: &Storage) {
+    let overrides = storage.settings().shortcuts;
+    crate::keymap::bind(cx, &overrides);
+    cx.set_global(Shortcuts(overrides));
 }
 
 pub fn storage() -> Storage {
@@ -41,13 +67,12 @@ pub fn target(project: Option<&std::path::Path>) -> TargetSpec {
 pub fn run(started: Instant, project: Option<std::path::PathBuf>) {
     let timing = std::env::var_os(TIMING_ENV).is_some();
     let runtime = Runtime::new(storage());
-    let spec = target(project.as_deref());
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            bind_keys(cx);
+            bind_keys(cx, runtime.storage());
             cx.on_window_closed(|cx, _| cx.quit()).detach();
 
             let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
@@ -66,7 +91,7 @@ pub fn run(started: Instant, project: Option<std::path::PathBuf>) {
                         eprintln!("[timing] first frame after {:?}", started.elapsed());
                     });
                 }
-                cx.new(|cx| Workspace::new(runtime, spec, window, cx))
+                cx.new(|cx| Workspace::restore(runtime, project.as_deref(), window, cx))
             })
             .expect("open main window");
 

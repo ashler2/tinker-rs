@@ -28,7 +28,7 @@ pub fn segments(tab: &Tab) -> Vec<String> {
     }
 
     match &tab.session {
-        SessionSlot::Opening => out.push("Finding PHP…".into()),
+        SessionSlot::Opening | SessionSlot::Closed => out.push("Finding PHP…".into()),
         SessionSlot::Failed(reason) => out.push(format!("No PHP: {reason}")),
         SessionSlot::Open(session) => {
             let info = session.info();

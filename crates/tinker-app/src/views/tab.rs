@@ -3,9 +3,9 @@ use crate::value_tree::Expansion;
 use crate::views::result::result_panel;
 use futures::StreamExt;
 use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
-use gpui_kit::component::StyledExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Editor, EditorState, Position};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -15,6 +15,8 @@ use tinker_core::runtime::{
 };
 
 pub enum SessionSlot {
+    /// Not started yet (an inactive restored tab).
+    Closed,
     Opening,
     Open(Arc<Session>),
     Failed(String),
@@ -48,11 +50,19 @@ impl ResultView {
     }
 }
 
+pub enum TabEvent {
+    Edited,
+}
+
 /// One editor with its own target, session and results.
 pub struct Tab {
     pub editor: Entity<EditorState>,
     pub runtime: Runtime,
     pub spec: TargetSpec,
+    pub title: Option<String>,
+    /// Overrides the session's run timeout (from settings changed since it opened).
+    pub timeout: Option<Duration>,
+    baseline: String,
     pub session: SessionSlot,
     pub warm: WarmState,
     pub run: RunState,
@@ -62,14 +72,19 @@ pub struct Tab {
     cancel: Option<CancelHandle>,
     pending: Option<String>,
     run_task: Option<Task<()>>,
-    _open_task: Task<()>,
+    open_task: Option<Task<()>>,
+    _edits: Subscription,
 }
 
+impl EventEmitter<TabEvent> for Tab {}
+
 impl Tab {
+    /// A tab on `spec`; its session opens now when `open`, else on first [`Tab::ensure_open`].
     pub fn new(
         runtime: Runtime,
         spec: TargetSpec,
         code: &str,
+        open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -78,20 +93,20 @@ impl Tab {
                 .language("php")
                 .default_value(code.to_owned())
         });
-        let open_task = {
-            let runtime = runtime.clone();
-            let spec = spec.clone();
-            let opening = cx.background_spawn(async move { runtime.open(spec) });
-            cx.spawn(async move |this, cx| {
-                let opened = opening.await;
-                let _ = this.update(cx, |tab, cx| tab.opened(opened, cx));
-            })
-        };
-        Self {
+        let edits = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.emit(TabEvent::Edited);
+                cx.notify();
+            }
+        });
+        let mut tab = Self {
             editor,
             runtime,
             spec,
-            session: SessionSlot::Opening,
+            title: None,
+            timeout: None,
+            baseline: code.to_owned(),
+            session: SessionSlot::Closed,
             warm: WarmState::Booting,
             run: RunState::default(),
             view: ResultView::default(),
@@ -100,8 +115,80 @@ impl Tab {
             cancel: None,
             pending: None,
             run_task: None,
-            _open_task: open_task,
+            open_task: None,
+            _edits: edits,
+        };
+        if open {
+            tab.ensure_open(cx);
         }
+        tab
+    }
+
+    /// Starts opening the session if it hasn't been.
+    pub fn ensure_open(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.session, SessionSlot::Closed) {
+            return;
+        }
+        self.session = SessionSlot::Opening;
+        self.warm = WarmState::Booting;
+        let runtime = self.runtime.clone();
+        let spec = self.spec.clone();
+        let opening = cx.background_spawn(async move { runtime.open(spec) });
+        self.open_task = Some(cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |tab, cx| tab.opened(opened, cx));
+        }));
+        cx.notify();
+    }
+
+    /// Points the tab at another target: stops any run and opens a new session.
+    pub fn set_spec(&mut self, spec: TargetSpec, cx: &mut Context<Self>) {
+        self.spec = spec;
+        self.reopen(cx);
+    }
+
+    /// Drops the session and opens a fresh one (e.g. after the PHP setting changed).
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        self.run_id += 1;
+        self.run_task = None;
+        self.pending = None;
+        self.run = RunState::default();
+        self.view.reset();
+        self.session = SessionSlot::Closed;
+        self.ensure_open(cx);
+    }
+
+    pub fn code(&self, cx: &App) -> String {
+        self.editor.read(cx).value().to_string()
+    }
+
+    /// Edited since it was loaded or last run.
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        self.editor.read(cx).value().as_ref() != self.baseline
+    }
+
+    pub fn name(&self) -> String {
+        crate::persist::tab_name(&self.spec, self.title.as_deref())
+    }
+
+    pub fn set_code(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let code = code.to_owned();
+        self.editor
+            .update(cx, |editor, cx| editor.replace_all(code, window, cx));
+        cx.emit(TabEvent::Edited);
+        cx.notify();
+    }
+
+    /// Inserts `text` at the cursor.
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.editor
+            .update(cx, |editor, cx| editor.insert(text, window, cx));
+        cx.emit(TabEvent::Edited);
+        cx.notify();
     }
 
     fn opened(
@@ -157,14 +244,19 @@ impl Tab {
         if self.run.is_running() {
             return;
         }
-        let code = self.editor.read(cx).value().to_string();
+        let code = self.code(cx);
         self.ran_code = code.clone();
+        self.baseline = code.clone();
         self.run = RunState::running();
         self.view.reset();
         self.set_diagnostics(cx);
         match &self.session {
             SessionSlot::Open(session) => self.start(session.clone(), code, cx),
             SessionSlot::Opening => self.pending = Some(code),
+            SessionSlot::Closed => {
+                self.pending = Some(code);
+                self.ensure_open(cx);
+            }
             SessionSlot::Failed(reason) => self.finish_without_php(reason.clone()),
         }
         cx.notify();
@@ -183,7 +275,8 @@ impl Tab {
         self.run_id += 1;
         let run_id = self.run_id;
         let (tx, mut events) = futures::channel::mpsc::unbounded();
-        self.cancel = Some(session.run_with(&code, session.timeout(), move |event| {
+        let timeout = self.timeout.unwrap_or_else(|| session.timeout());
+        self.cancel = Some(session.run_with(&code, timeout, move |event| {
             let _ = tx.unbounded_send(event);
         }));
         self.warm = WarmState::Booting;
@@ -325,7 +418,7 @@ impl Render for Tab {
                     .label("Cancel")
                     .tooltip(format!(
                         "Stop the run ({})",
-                        crate::app::shortcut_label(".")
+                        crate::app::shortcut("cancel_run", cx)
                     ))
                     .on_click(cx.listener(|tab, _, _, cx| tab.cancel(cx))),
             )
@@ -336,7 +429,7 @@ impl Render for Tab {
                     .label("Run")
                     .tooltip(format!(
                         "Run the code ({})",
-                        crate::app::shortcut_label("R")
+                        crate::app::shortcut("run", cx)
                     ))
                     .on_click(cx.listener(|tab, _, _, cx| tab.run(cx))),
             )
@@ -347,7 +440,7 @@ impl Render for Tab {
                 .label("Clear")
                 .tooltip(format!(
                     "Clear output ({})",
-                    crate::app::shortcut_label("K")
+                    crate::app::shortcut("clear_output", cx)
                 ))
                 .on_click(cx.listener(|tab, _, _, cx| tab.clear(cx))),
         );
@@ -363,7 +456,11 @@ impl Render for Tab {
                     .min_w_0()
                     .h_full()
                     .gap_2()
-                    .child(Editor::new(&self.editor).flex_1())
+                    .child(
+                        Editor::new(&self.editor)
+                            .text_size(cx.theme().mono_font_size)
+                            .flex_1(),
+                    )
                     .child(toolbar),
             )
             .child(

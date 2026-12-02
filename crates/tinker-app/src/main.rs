@@ -1,5 +1,9 @@
 mod app;
 mod cli;
+mod forms;
+mod history;
+mod keymap;
+mod persist;
 mod plain;
 mod run_state;
 mod value_tree;
