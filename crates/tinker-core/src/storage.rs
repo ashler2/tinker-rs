@@ -54,6 +54,8 @@ pub struct Settings {
     pub run_timeout_secs: u64,
     /// Rows shown for a top-level list result (applies to newly opened tabs).
     pub max_rows: u32,
+    /// Queries slower than this (ms) are flagged in the Queries tab.
+    pub slow_query_ms: f64,
     /// Action name -> keystroke, in gpui notation (`secondary` = Cmd on macOS, Ctrl elsewhere).
     pub shortcuts: BTreeMap<String, String>,
 }
@@ -80,6 +82,7 @@ impl Default for Settings {
             introspection: true,
             run_timeout_secs: 30,
             max_rows: crate::protocol::DEFAULT_MAX_ROWS,
+            slow_query_ms: 100.0,
             shortcuts,
         }
     }
@@ -460,6 +463,7 @@ mod tests {
         let settings = storage.settings();
         assert_eq!(settings.font_size, 18.0);
         assert_eq!(settings.editor_url, Settings::default().editor_url);
+        assert_eq!(settings.slow_query_ms, 100.0);
 
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(storage.settings(), Settings::default());
