@@ -76,3 +76,13 @@ Task 1 (tokens, header, status bar, worker state):
 - No sidebar toggle in the header yet (Task 2). Run/Cancel/Clear stay under the editor until the pane headers (Task 2).
 - Editor syntax colours still use gpui-kit's highlight theme.
 - A worker with no pre-warm (idle) shows "ready"; spinners render as a static `loader-circle` under `cfg(test)`.
+
+Task 2 (panes, split, sidebar, dialogs, focus):
+- Stacking uses the tab area width minus the editor's split width (the width the results would have beside the editor), measured with a `canvas` on the tab root. Measuring the stacked results pane itself would flip back and forth. On a flip to stacked the editor keeps its share of the width as its height.
+- Only the results pane draws the focus ring; the editor shows focus with its caret, as in A.
+- The narrow target chip opens the Projects dialog (local) or Connections dialog (remote); popovers come with the switcher in Task 5.
+- Dialog shortcuts open their dialog but don't close it again while it has focus (the dialog layer sits outside the `Workspace` key context); Esc closes.
+- Save-as-snippet (⌘S) is a label field under the sidebar's Snippets group. Sidebar groups don't collapse and the open state isn't saved.
+- The app writes history entries itself (`Tab::record_history`) so they carry `connection` and `env`; core `Session::record_history` is no longer called.
+- Results keys: ←→ highlight a column header (no horizontal scroll to it yet); esc clears the filter only (leaving expand is Task 3). The Plain text toggle stays as an icon in the results header until the Task 3 card headers. Output badge = output lines + warnings.
+- ⇧⌘R runs whole selected lines, padded with blank lines so error lines still match the editor.
