@@ -141,3 +141,10 @@ Differences to fix:
 9. Strings in the tree don't have muted quotes, and the table's `id` column isn't muted.
 10. The palette has no dim backdrop. Typing `re` lists every `Re-run #n` (5 rows) ahead of commands; frame G shows one.
 11. Queries: long write rows are cut to one line with an ellipsis. Frame B wraps them.
+
+### Visual pass fixes — editor
+
+- PHP uses tree-sitter's PHP-only grammar, so code highlights with or without `<?php`. Inline HTML after `?>` is no longer highlighted.
+- Syntax colours: the `--syn-*` tokens for keywords, classes/types, strings and numbers (also `true`/`false`/`null`); comments subtle italic; operators and punctuation muted; methods, functions and variables in the text colour, as in the frames. The `$` of a variable is not muted.
+- The gutter always reserves the dot's column, so the gutter is a little wider than the frames even without an error.
+- The error squiggle, gutter dot and its popover clear on any edit as well as on the next run.
