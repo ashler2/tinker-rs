@@ -334,7 +334,7 @@ pub struct Items {
     pub items: Vec<Item>,
     #[serde(default)]
     pub truncated: bool,
-    /// Present when every row is an array/model/stdClass with the same keys.
+    /// Present when every row is a string-keyed array, model or stdClass with the same keys.
     #[serde(default)]
     pub table: Option<Table>,
 }

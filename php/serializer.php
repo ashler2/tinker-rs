@@ -103,13 +103,13 @@ final class Serializer
         return $node;
     }
 
-    /** Columns when every row is an array, model or stdClass with the same keys. */
+    /** Columns when every row is a string-keyed array, model or stdClass with the same keys. */
     private static function tableColumns(array $rows): ?array
     {
         $columns = null;
         foreach ($rows as $row) {
             $keys = match (true) {
-                is_array($row) => array_keys($row),
+                is_array($row) && ! array_is_list($row) => array_keys($row),
                 $row instanceof \Illuminate\Database\Eloquent\Model => array_keys($row->getAttributes()),
                 $row instanceof \stdClass => array_keys(get_object_vars($row)),
                 default => null,

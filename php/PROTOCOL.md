@@ -70,4 +70,4 @@ Tagged by `t`:
 | `datetime` | `class`, `v` (`Y-m-d H:i:s.u`), `tz` |
 | `resource` | `kind`, `id` |
 
-`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. `table: {columns}` marks a list whose rows are all arrays/models/stdClass with the same keys.
+`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. `table: {columns}` marks a list whose rows are all string-keyed arrays, models or stdClass objects with the same keys.
