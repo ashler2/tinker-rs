@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tinker_core::protocol::{Event, Node, Phase};
 use tinker_core::runtime::{
-    Outcome, RunEvent, Runtime, RuntimeOptions, Session, TargetSpec, WarmState,
+    Outcome, RunEvent, Runtime, RuntimeOptions, Session, TargetSpec, WarmState, canonical_project,
 };
 use tinker_core::storage::Storage;
 
@@ -263,7 +263,8 @@ fn local_paths_are_canonicalised() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("app")).unwrap();
     let session = env.open(Some(&dir.path().join("app/..")));
-    let expected = dir.path().canonicalize().unwrap();
+    let expected = canonical_project(dir.path());
+    assert!(!expected.to_string_lossy().starts_with(r"\\?\"));
     assert_eq!(
         session.info().project.as_deref(),
         Some(expected.to_str().unwrap())
