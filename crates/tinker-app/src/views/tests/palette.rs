@@ -123,3 +123,31 @@ fn clicking_the_scrim_closes_the_palette(cx: &mut TestAppContext) {
     assert!(h.read(cx, |w, _| w.palette.is_none()));
     assert!(!h.present(cx, PALETTE_SCRIM_ID));
 }
+
+#[gpui_kit::test]
+fn the_palette_groups_reruns_behind_run_commands(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    for n in 1..=3 {
+        h.run(cx, &format!("<?php\n{n}"));
+    }
+    h.press(cx, "secondary-shift-p");
+    h.with_window(cx, |window, cx| window.input("re", cx));
+    let rows: Vec<String> = (0..4).map(|i| h.label(cx, palette_row_id(i))).collect();
+    assert_eq!(rows[..2], ["Run code", "Run selection"]);
+    assert!(rows[2].starts_with("Re-run #3 "), "{rows:?}");
+    assert_eq!(rows[3], "Recent projects");
+    let reruns = h.read(cx, |w, _| {
+        let state = w.palette.as_ref().unwrap();
+        state
+            .matches
+            .iter()
+            .filter(|&&i| state.entries[i].label.starts_with("Re-run"))
+            .count()
+    });
+    assert_eq!(reruns, 1);
+
+    h.press(cx, "escape");
+    h.press(cx, "secondary-shift-p");
+    h.with_window(cx, |window, cx| window.input("#2", cx));
+    assert!(h.label(cx, palette_row_id(0)).starts_with("Re-run #2 "));
+}

@@ -126,20 +126,57 @@ pub fn parse(query: &str) -> (Option<Group>, &str) {
 /// Indexes into `entries` to show for `query`, best first.
 ///
 /// A prefix limits the list to that group. Without one, commands come first, followed by the
-/// best few matches from each other group once something is typed.
+/// best few matches from each other group once something is typed. Only the newest re-run is
+/// listed unless the query names a run (`3`, `#3`, `re-run 3`), which puts that run first.
 pub fn search(entries: &[Entry], query: &str) -> Vec<usize> {
+    let number = run_number(query);
+    let mut out: Vec<usize> = number
+        .and_then(|n| entries.iter().position(|e| e.target == Target::Rerun(n)))
+        .into_iter()
+        .collect();
     match parse(query) {
-        (Some(group), text) => rank(entries, group, text, usize::MAX),
+        (Some(group), text) => out.extend(rank(entries, group, text, usize::MAX)),
         (None, text) => {
-            let mut out = rank(entries, Group::Commands, text, usize::MAX);
+            out.extend(rank(entries, Group::Commands, text, usize::MAX));
             if !text.is_empty() {
                 for group in &Group::ALL[1..] {
                     out.extend(rank(entries, *group, text, OTHER_GROUP_LIMIT));
                 }
             }
-            out
         }
     }
+    let mut seen = std::collections::HashSet::new();
+    let mut reruns = 0;
+    out.retain(|&i| {
+        seen.insert(i)
+            && match entries[i].target {
+                Target::Rerun(n) if number.is_some() => Some(n) == number,
+                Target::Rerun(_) => {
+                    reruns += 1;
+                    reruns <= RERUN_LIMIT
+                }
+                _ => true,
+            }
+    });
+    out
+}
+
+/// How many `Re-run #n` rows a query that names no run shows.
+pub const RERUN_LIMIT: usize = 1;
+
+/// The run a query names: `3`, `#3`, `re-run 3` or `rerun #3`.
+pub fn run_number(query: &str) -> Option<u32> {
+    let query = query.trim().to_lowercase();
+    let rest = ["re-run", "rerun", "re run"]
+        .iter()
+        .find_map(|p| query.strip_prefix(p))
+        .unwrap_or(&query)
+        .trim_start();
+    let rest = rest.strip_prefix('#').unwrap_or(rest).trim();
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
 }
 
 fn rank(entries: &[Entry], group: Group, text: &str, limit: usize) -> Vec<usize> {
@@ -148,10 +185,57 @@ fn rank(entries: &[Entry], group: Group, text: &str, limit: usize) -> Vec<usize>
         return in_group.map(|(i, _)| i).take(limit).collect();
     }
     let mut scored: Vec<(i32, usize)> = in_group
-        .filter_map(|(i, e)| e.score(text).map(|s| (s, i)))
+        .filter_map(|(i, e)| {
+            let score = e.score(text)?;
+            // Commands keep their own order within a tier, so "re" lists Run code before
+            // Recent projects, as the palette frame does.
+            Some(match group {
+                Group::Commands => (-tier(text, &e.label), i),
+                _ => (score, i),
+            })
+        })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     scored.into_iter().map(|(_, i)| i).take(limit).collect()
+}
+
+/// 0 when the match starts the label, 1 when it starts a later word, 2 for any other match
+/// and 3 when only the detail matches.
+fn tier(pattern: &str, label: &str) -> i32 {
+    let Some(start) = match_start(pattern, label) else {
+        return 3;
+    };
+    let chars: Vec<char> = label.chars().collect();
+    let pattern: String = pattern
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let lower = label.to_lowercase();
+    if start == 0 {
+        0
+    } else if lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| !word.is_empty() && word.starts_with(&pattern))
+        || !chars[start - 1].is_alphanumeric()
+    {
+        1
+    } else {
+        2
+    }
+}
+
+/// Where the first pattern character lands in a fuzzy match of `label`.
+fn match_start(pattern: &str, label: &str) -> Option<usize> {
+    score(pattern, label)?;
+    let first = pattern
+        .chars()
+        .find(|c| !c.is_whitespace())?
+        .to_lowercase()
+        .next()?;
+    label
+        .chars()
+        .position(|c| c.to_lowercase().next() == Some(first))
 }
 
 /// Case-insensitive fuzzy score of `pattern` against `text`; `None` when not every pattern
@@ -277,6 +361,73 @@ mod tests {
         assert_eq!(score("xyz", "New tab"), None);
         assert_eq!(score("ba", "ab"), None);
         assert!(score("RUN", "run code").is_some());
+    }
+
+    fn with_runs() -> Vec<Entry> {
+        let mut out = Vec::new();
+        for command in crate::keymap::COMMANDS {
+            out.push(Entry::new(
+                Group::Commands,
+                command.label,
+                Target::Command(command.name),
+            ));
+            if command.name == "run_selection" {
+                for n in (1..=5).rev() {
+                    out.push(Entry::new(
+                        Group::Commands,
+                        format!("Re-run #{n} 10:4{n}"),
+                        Target::Rerun(n),
+                    ));
+                }
+            }
+        }
+        out.push(Entry::new(
+            Group::Snippets,
+            "Recent users",
+            Target::Snippet(0),
+        ));
+        out.push(Entry::new(Group::Snippets, "Snippet 3", Target::Snippet(1)));
+        out
+    }
+
+    #[test]
+    fn re_lists_run_commands_and_only_the_newest_rerun() {
+        let e = with_runs();
+        assert_eq!(
+            labels(&e, "re")[..6],
+            [
+                "Run code",
+                "Run selection",
+                "Re-run #5 10:45",
+                "Recent projects",
+                "Focus results",
+                "Previous tab",
+            ]
+        );
+        assert_eq!(
+            labels(&e, "")
+                .iter()
+                .filter(|l| l.starts_with("Re-run"))
+                .count(),
+            RERUN_LIMIT
+        );
+    }
+
+    #[test]
+    fn naming_a_run_finds_it() {
+        let e = with_runs();
+        for query in ["re-run 3", "Re-run #3", "rerun 3", "#3", "3"] {
+            let found = labels(&e, query);
+            assert_eq!(found[0], "Re-run #3 10:43", "{query}");
+            assert_eq!(
+                found.iter().filter(|l| l.starts_with("Re-run")).count(),
+                1,
+                "{query}"
+            );
+        }
+        assert!(labels(&e, "#3").contains(&"Snippet 3".to_owned()));
+        assert_eq!(run_number("re-run"), None);
+        assert_eq!(run_number("#ord"), None);
     }
 
     #[test]

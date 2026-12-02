@@ -78,27 +78,36 @@ impl Workspace {
     }
 
     fn palette_entries(&self, cx: &App) -> Vec<Entry> {
-        let mut entries: Vec<Entry> = crate::keymap::COMMANDS
+        let mut entries = Vec::new();
+        for command in crate::keymap::COMMANDS
             .iter()
             .filter(|c| c.name != "command_palette")
-            .map(|c| {
-                Entry::new(Group::Commands, c.label, Target::Command(c.name))
-                    .hint(crate::app::shortcut(c.name, cx))
-            })
-            .collect();
-        for record in self.active_tab().read(cx).runs.iter().rev() {
+        {
             entries.push(
                 Entry::new(
                     Group::Commands,
-                    format!(
-                        "Re-run #{} {}",
-                        record.number,
-                        clock_time(record.started_ms)
-                    ),
-                    Target::Rerun(record.number),
+                    command.label,
+                    Target::Command(command.name),
                 )
-                .detail(record.first_line()),
+                .hint(crate::app::shortcut(command.name, cx)),
             );
+            if command.name != "run_selection" {
+                continue;
+            }
+            for record in self.active_tab().read(cx).runs.iter().rev() {
+                entries.push(
+                    Entry::new(
+                        Group::Commands,
+                        format!(
+                            "Re-run #{} {}",
+                            record.number,
+                            clock_time(record.started_ms)
+                        ),
+                        Target::Rerun(record.number),
+                    )
+                    .detail(record.first_line()),
+                );
+            }
         }
         for (index, snippet) in self.snippets.iter().enumerate() {
             entries.push(
