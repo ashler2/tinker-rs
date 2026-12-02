@@ -180,7 +180,7 @@ impl Workspace {
         let tab = self.active_tab().clone();
         let (kind, key, state) = {
             let t = tab.read(cx);
-            if t.run.is_running() {
+            if t.is_running() {
                 return;
             }
             let code = if selection {

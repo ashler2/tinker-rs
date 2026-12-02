@@ -363,7 +363,7 @@ impl Workspace {
         self.auto_run_task = Some(cx.spawn(async move |_, cx| {
             timer.await;
             let _ = tab.update(cx, |tab, cx| {
-                if !tab.run.is_running() {
+                if !tab.is_running() {
                     tab.run(cx);
                 }
             });

@@ -45,7 +45,7 @@ fn unreachable_ssh(name: &str, env: Option<Environment>) -> Connection {
 }
 
 fn running(h: &Harness, cx: &mut TestAppContext) -> bool {
-    h.tab(cx).read_with(cx, |tab, _| tab.run.is_running())
+    h.tab(cx).read_with(cx, |tab, _| tab.is_running())
 }
 
 #[gpui_kit::test]
