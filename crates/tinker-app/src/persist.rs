@@ -127,6 +127,7 @@ mod tests {
             project_path: Some("/var/www".into()),
             php: None,
             env: None,
+            confirm_writes: false,
         }
     }
 

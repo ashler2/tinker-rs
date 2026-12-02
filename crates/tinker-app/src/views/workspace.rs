@@ -600,7 +600,10 @@ impl Workspace {
             Ok(mut connection) => {
                 let mut all = self.connections.clone();
                 let old = form.editing.and_then(|i| all.get(i).cloned());
-                connection.env = old.as_ref().and_then(|old| old.env);
+                if let Some(old) = &old {
+                    connection.env = old.env;
+                    connection.confirm_writes = old.confirm_writes;
+                }
                 match form.editing {
                     Some(i) if i < all.len() => all[i] = connection.clone(),
                     _ => all.push(connection.clone()),

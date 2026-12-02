@@ -682,6 +682,7 @@ impl Session {
                     .timings
                     .php_ms
                     .unwrap_or(summary.timings.total.as_secs_f64() * 1000.0),
+                ..HistoryEntry::default()
             },
         )
     }

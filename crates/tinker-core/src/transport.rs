@@ -161,6 +161,9 @@ pub struct Connection {
     /// What the target is; unset means local for this machine, otherwise unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<Environment>,
+    /// On staging, also confirm runs with non-destructive writes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_writes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +209,7 @@ impl Connection {
             project_path: None,
             php: None,
             env: None,
+            confirm_writes: false,
         }
     }
 
@@ -374,6 +378,7 @@ mod tests {
                 project_path: Some("/var/www/html".into()),
                 php: None,
                 env: None,
+                confirm_writes: false,
             },
             Connection {
                 name: "Prod".into(),
@@ -385,6 +390,7 @@ mod tests {
                 project_path: Some("/srv/app/current".into()),
                 php: Some("php8.3".into()),
                 env: Some(Environment::Production),
+                confirm_writes: true,
             },
         ];
         let json = serde_json::to_string(&connections).unwrap();
@@ -403,6 +409,16 @@ mod tests {
             }
         );
         assert!(!ssh.allows_auto_run());
+        assert_eq!((ssh.env, ssh.confirm_writes), (None, false));
+        assert!(
+            json.contains(r#""env":"production","confirm_writes":true"#),
+            "{json}"
+        );
+        assert!(
+            !serde_json::to_string(&Connection::local())
+                .unwrap()
+                .contains("env")
+        );
     }
 
     #[test]
@@ -415,8 +431,9 @@ mod tests {
                 batch_mode: true,
             },
             project_path: None,
-            env: None,
             php: None,
+            env: None,
+            confirm_writes: false,
         };
         assert!(bad.transport().is_err());
         assert_eq!(Connection::local().transport().unwrap().key(), "local");

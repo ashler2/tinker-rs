@@ -180,6 +180,7 @@ pub fn build_connection(
         project_path: optional(&input.project_path),
         php: optional(&input.php),
         env: None,
+        confirm_writes: false,
     };
     connection.transport().map_err(|e| {
         let what = match input.kind {

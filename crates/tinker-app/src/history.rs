@@ -112,6 +112,7 @@ mod tests {
             time: 0,
             status: "boot_error".into(),
             duration_ms: 12.4,
+            ..HistoryEntry::default()
         };
         let row = HistoryRow::new(&entry, 61_000);
         assert_eq!(row.label(), "1 + 1 · boot error · 12 ms · 1 min ago");

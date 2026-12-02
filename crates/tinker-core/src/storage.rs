@@ -16,6 +16,7 @@
 //! Unreadable files are moved aside to `<name>.bad` and defaults are used, so a corrupt file never
 //! blocks start-up or gets silently overwritten.
 
+use crate::environment::Environment;
 use crate::snippets::{self, Snippet};
 use crate::transport::Connection;
 use serde::de::DeserializeOwned;
@@ -29,7 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// File format version written by this build.
 pub const FORMAT_VERSION: u32 = 1;
-/// Runs kept per project.
+/// Unstarred runs kept per project.
 pub const HISTORY_LIMIT: usize = 50;
 /// Entries kept in the recent-projects list.
 pub const RECENT_LIMIT: usize = 20;
@@ -123,7 +124,7 @@ pub struct RecentProject {
     pub opened_at: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub code: String,
     /// Unix time in milliseconds.
@@ -132,6 +133,14 @@ pub struct HistoryEntry {
     pub status: String,
     /// Run duration in ms (PHP's own when known, else the round trip).
     pub duration_ms: f64,
+    /// Starred runs are never trimmed.
+    #[serde(default)]
+    pub starred: bool,
+    /// Name of the connection it ran on.
+    #[serde(default)]
+    pub connection: Option<String>,
+    #[serde(default)]
+    pub env: Option<Environment>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -315,15 +324,44 @@ impl Storage {
         read::<HistoryFile>(&self.history_path(key)).entries
     }
 
-    /// Adds a run, keeping the newest [`HISTORY_LIMIT`].
+    /// Adds a run, dropping the oldest unstarred runs beyond [`HISTORY_LIMIT`] entries.
     pub fn append_history(&self, key: Option<&str>, entry: HistoryEntry) -> io::Result<()> {
         let _guard = self.lock.lock().unwrap();
         let path = self.history_path(key);
         let mut file: HistoryFile = read(&path);
         file.key = key.unwrap_or("sandbox").to_owned();
         file.entries.insert(0, entry);
-        file.entries.truncate(HISTORY_LIMIT);
+        let mut excess = file.entries.len().saturating_sub(HISTORY_LIMIT);
+        let mut i = file.entries.len();
+        while excess > 0 && i > 0 {
+            i -= 1;
+            if !file.entries[i].starred {
+                file.entries.remove(i);
+                excess -= 1;
+            }
+        }
         write(&path, &file)
+    }
+
+    /// Stars or unstars the run recorded at `time`. Returns whether one was found.
+    pub fn set_history_starred(
+        &self,
+        key: Option<&str>,
+        time: u64,
+        starred: bool,
+    ) -> io::Result<bool> {
+        let _guard = self.lock.lock().unwrap();
+        let path = self.history_path(key);
+        let mut file: HistoryFile = read(&path);
+        let mut found = false;
+        for entry in file.entries.iter_mut().filter(|e| e.time == time) {
+            entry.starred = starred;
+            found = true;
+        }
+        if found {
+            write(&path, &file)?;
+        }
+        Ok(found)
     }
 
     pub fn clear_history(&self, key: Option<&str>) -> io::Result<()> {
@@ -507,6 +545,7 @@ mod tests {
             project_path: Some("/var/www/html".into()),
             php: None,
             env: None,
+            confirm_writes: false,
         }];
         storage.save_connections(&connections).unwrap();
         assert_eq!(storage.connections(), connections);
@@ -556,6 +595,7 @@ mod tests {
                         time: i,
                         status: "ok".into(),
                         duration_ms: 1.5,
+                        ..HistoryEntry::default()
                     },
                 )
                 .unwrap();
@@ -565,6 +605,7 @@ mod tests {
             time: 0,
             status: "error".into(),
             duration_ms: 0.0,
+            ..HistoryEntry::default()
         };
         storage.append_history(None, entry.clone()).unwrap();
 
@@ -578,6 +619,118 @@ mod tests {
         storage.clear_history(Some("/app")).unwrap();
         assert!(storage.history(Some("/app")).is_empty());
         storage.clear_history(Some("/app")).unwrap();
+    }
+
+    fn run(time: u64) -> HistoryEntry {
+        HistoryEntry {
+            code: format!("{time};"),
+            time,
+            status: "ok".into(),
+            ..HistoryEntry::default()
+        }
+    }
+
+    #[test]
+    fn trimming_skips_starred_runs_and_stars_persist() {
+        let (_dir, storage) = storage();
+        for time in 0..10 {
+            storage.append_history(Some("/app"), run(time)).unwrap();
+        }
+        assert!(storage.set_history_starred(Some("/app"), 2, true).unwrap());
+        assert!(storage.set_history_starred(Some("/app"), 5, true).unwrap());
+        assert!(!storage.set_history_starred(Some("/app"), 99, true).unwrap());
+        for time in 10..70 {
+            storage.append_history(Some("/app"), run(time)).unwrap();
+        }
+
+        let reloaded = Storage::at(storage.config_dir().parent().unwrap());
+        let history = reloaded.history(Some("/app"));
+        assert_eq!(history.len(), HISTORY_LIMIT);
+        let times: Vec<u64> = history.iter().map(|e| e.time).collect();
+        assert_eq!(times[..48], (22..70).rev().collect::<Vec<_>>()[..]);
+        assert_eq!(times[48..], [5, 2]);
+        assert!(history[48].starred && history[49].starred);
+        assert_eq!(history.iter().filter(|e| e.starred).count(), 2);
+
+        reloaded
+            .set_history_starred(Some("/app"), 5, false)
+            .unwrap();
+        reloaded.append_history(Some("/app"), run(70)).unwrap();
+        let times: Vec<u64> = reloaded
+            .history(Some("/app"))
+            .iter()
+            .map(|e| e.time)
+            .collect();
+        assert_eq!(times.len(), HISTORY_LIMIT);
+        assert!(!times.contains(&5) && times.contains(&2));
+    }
+
+    #[test]
+    fn starred_runs_beyond_the_limit_are_all_kept() {
+        let (_dir, storage) = storage();
+        for time in 0..55 {
+            storage
+                .append_history(
+                    None,
+                    HistoryEntry {
+                        starred: true,
+                        ..run(time)
+                    },
+                )
+                .unwrap();
+        }
+        storage.append_history(None, run(55)).unwrap();
+        let history = storage.history(None);
+        assert_eq!(history.len(), 55);
+        assert!(history.iter().all(|e| e.starred));
+    }
+
+    #[test]
+    fn old_files_still_load() {
+        let (_dir, storage) = storage();
+        std::fs::create_dir_all(storage.data_dir().join("history")).unwrap();
+        std::fs::write(
+            storage.history_path(None),
+            r#"{"version":1,"key":"sandbox","entries":[
+                {"code":"1;","time":7,"status":"ok","duration_ms":2.5}
+            ]}"#,
+        )
+        .unwrap();
+        let entry = &storage.history(None)[0];
+        assert_eq!((entry.time, entry.starred), (7, false));
+        assert_eq!((entry.connection.clone(), entry.env), (None, None));
+
+        std::fs::create_dir_all(storage.config_dir()).unwrap();
+        std::fs::write(
+            storage.config_dir().join("connections.json"),
+            r#"{"version":1,"connections":[{"name":"Prod","kind":"ssh","host":"prod"}]}"#,
+        )
+        .unwrap();
+        let connections = storage.connections();
+        assert_eq!(connections[0].env, None);
+        assert!(!connections[0].confirm_writes);
+
+        std::fs::write(
+            storage.config_dir().join("settings.json"),
+            r#"{"version":1,"font_size":15,"max_rows":10}"#,
+        )
+        .unwrap();
+        assert_eq!(storage.settings().slow_query_ms, 100.0);
+    }
+
+    #[test]
+    fn history_entries_round_trip_new_fields() {
+        let (_dir, storage) = storage();
+        let entry = HistoryEntry {
+            starred: true,
+            connection: Some("Prod".into()),
+            env: Some(Environment::Production),
+            ..run(1)
+        };
+        storage
+            .append_history(Some("ssh:prod"), entry.clone())
+            .unwrap();
+        assert_eq!(storage.history(Some("ssh:prod")), [entry]);
     }
 
     #[test]

@@ -494,6 +494,7 @@ mod tests {
             project_path: Some("/srv/shop".into()),
             php: None,
             env: Some(Environment::Production),
+            confirm_writes: false,
         };
         assert_eq!(
             title_for(&TargetSpec::connection(prod), None),
