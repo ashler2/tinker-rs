@@ -310,7 +310,9 @@ pub fn result_panel(tab: &Tab, focused: bool, cx: &mut Context<Tab>) -> impl Int
         .flex_1()
         .min_h_0()
         .child(header)
-        .when(tab.run.is_running(), |s| s.child(progress_line(&tokens)))
+        .children(crate::views::run_strip::strip(tab, cx))
+        .children(crate::views::run_strip::banner(tab, cx))
+        .when(tab.is_running(), |s| s.child(progress_line(&tokens)))
         .children(crate::views::testbench::providers_line(tab, cx))
         .child(
             div()
@@ -405,12 +407,14 @@ pub fn leading_children(tab: &Tab) -> usize {
             run.outcome(),
             Some(Outcome::Failed(_) | Outcome::Exited | Outcome::TimedOut)
         );
-    usize::from(problem) + usize::from(!run.warnings.is_empty())
+    crate::views::run_strip::pinned_count(tab)
+        + usize::from(problem)
+        + usize::from(!run.warnings.is_empty())
 }
 
 fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
     let run = &tab.run;
-    let mut list = Vec::new();
+    let mut list = crate::views::run_strip::pinned_cards(tab, cx);
     if let Some(error) = &run.error {
         list.push(error_card(tab, error.phase, &error.exception, cx));
     } else if let Some(outcome) = run.outcome() {
@@ -1039,6 +1043,7 @@ fn card_header(
 ) -> AnyElement {
     let collapsed = tab.view.collapsed.contains(&index);
     let expanded = tab.view.expanded == Some(index);
+    let pinned = tab.shown_pin() == Some(index);
     let line = match card.kind {
         CardKind::Dump => card.line,
         CardKind::Result => result_line(&tab.ran_code()),
@@ -1194,8 +1199,17 @@ fn card_header(
             .on_click(cx.listener(move |tab, _, _, cx| tab.copy_card(index, cx))),
         )
         .child(
-            header_button(card_element_id("pin", index), IconName::Pin, "Pin this run")
-                .disabled(true),
+            header_button(
+                card_element_id("pin", index),
+                IconName::Pin,
+                if pinned {
+                    "Unpin this run"
+                } else {
+                    "Pin this run"
+                },
+            )
+            .selected(pinned)
+            .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_pin(index, cx))),
         )
         .child(if expanded {
             header_button(BACK_CHIP_ID.into(), IconName::Minimize, "Back to results")
@@ -1221,7 +1235,8 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
         Some(line) => format!("{} · line {line}", card.title()),
         None => card.title(),
     };
-    let mut label = format!("{title}: {text}");
+    let stale = tab.stale().is_some();
+    let mut label = format!("{}{title}: {text}", if stale { "stale · " } else { "" });
     label.truncate(label.floor_char_boundary(300));
     let mode = tab.card_mode(index);
     let header = card_header(tab, index, card, mode, &tokens, cx);
@@ -1258,6 +1273,7 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
         .rounded(theme::RADIUS)
         .border_1()
         .border_color(tokens.border)
+        .when(stale, |s| s.opacity(0.5))
         .child(header)
         .children(body)
         .into_any_element()

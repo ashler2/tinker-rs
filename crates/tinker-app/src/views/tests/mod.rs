@@ -8,6 +8,7 @@ mod layout;
 mod output;
 mod palette;
 mod results;
+mod run_strip;
 mod runs;
 mod sandbox;
 mod sidebar;

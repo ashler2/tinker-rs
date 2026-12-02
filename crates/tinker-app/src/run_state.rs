@@ -1,7 +1,7 @@
+use crate::persist::SavedRun;
 use crate::plain;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime};
-use crate::persist::SavedRun;
 use tinker_core::protocol::{
     Done, Dump, ErrorEvent, Event, Node, Phase, Query, Ready, StackFrame, Warning,
 };
@@ -499,7 +499,13 @@ pub fn is_truncated(node: &Node) -> bool {
             relations,
             truncated,
             ..
-        } => *truncated || attributes.iter().chain(relations).any(|i| is_truncated(&i.v)),
+        } => {
+            *truncated
+                || attributes
+                    .iter()
+                    .chain(relations)
+                    .any(|i| is_truncated(&i.v))
+        }
         Node::Object {
             props, truncated, ..
         } => *truncated || props.iter().any(|p| is_truncated(&p.v)),
@@ -557,7 +563,11 @@ fn type_name(node: &Node) -> &'static str {
 /// A chip's full text: `#3 10 rows 72 ms`, plus `cold` for a cold start.
 pub fn chip_text(number: u32, state: &RunState) -> String {
     let mut text = format!("#{number} {}", chip_label(state));
-    if let Some(summary) = state.summary.as_ref().filter(|s| !s.timings.total.is_zero()) {
+    if let Some(summary) = state
+        .summary
+        .as_ref()
+        .filter(|s| !s.timings.total.is_zero())
+    {
         text.push(' ');
         text.push_str(&format_duration(summary.timings.total));
     }
@@ -1028,7 +1038,10 @@ mod tests {
             "int"
         );
         assert_eq!(
-            chip_label(&finished_with(vec![result(model_with_secret())], Outcome::Ok)),
+            chip_label(&finished_with(
+                vec![result(model_with_secret())],
+                Outcome::Ok
+            )),
             "model"
         );
         let object = Node::Object {
@@ -1043,7 +1056,10 @@ mod tests {
         );
         let mut events: Vec<Event> = (0..13).map(|_| Event::Query(query())).collect();
         events.push(result(Node::Null));
-        assert_eq!(chip_label(&finished_with(events, Outcome::Ok)), "13 queries");
+        assert_eq!(
+            chip_label(&finished_with(events, Outcome::Ok)),
+            "13 queries"
+        );
         assert_eq!(chip_label(&finished_with(vec![], Outcome::Error)), "error");
         assert_eq!(
             chip_label(&finished_with(vec![], Outcome::Cancelled)),
@@ -1061,7 +1077,9 @@ mod tests {
     fn saved_runs_leave_hidden_values_out_and_note_truncation() {
         let state = finished_with(
             vec![
-                Event::Output { text: "hi\n".into() },
+                Event::Output {
+                    text: "hi\n".into(),
+                },
                 Event::Result {
                     value: model_with_secret(),
                 },
@@ -1097,5 +1115,4 @@ mod tests {
         let state = finished_with(vec![Event::Result { value: cut }], Outcome::Ok);
         assert!(record.to_saved(&state).truncated);
     }
-
 }

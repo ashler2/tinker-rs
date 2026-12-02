@@ -158,6 +158,7 @@ pub const ICONS: &[IconName] = &[
     IconName::ArrowLeft,
     IconName::TriangleAlert,
     IconName::ExternalLink,
+    IconName::Undo2,
 ];
 
 /// gpui-kit's default icons plus [`ExtraIcons`].

@@ -31,6 +31,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tinker_core::protocol::Event;
 use tinker_core::runtime::{
     CancelHandle, Outcome, RunEvent, RunSummary, Runtime, Session, TargetSpec, Timings, WarmState,
 };
@@ -536,7 +537,11 @@ impl Tab {
 
     /// Puts the viewed run's code back in the editor.
     pub fn restore_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(code) = self.viewing.and_then(|n| self.record(n)).map(|r| r.code.clone()) {
+        if let Some(code) = self
+            .viewing
+            .and_then(|n| self.record(n))
+            .map(|r| r.code.clone())
+        {
             self.set_code(&code, window, cx);
         }
     }
@@ -554,6 +559,11 @@ impl Tab {
             cx.emit(TabEvent::PinsChanged);
             cx.notify();
         }
+    }
+
+    /// The pinned card of the run being shown.
+    pub fn shown_pin(&self) -> Option<usize> {
+        self.shown.and_then(|n| self.record(n)?.pinned)
     }
 
     pub fn unpin(&mut self, number: u32, cx: &mut Context<Self>) {
@@ -715,7 +725,11 @@ impl Tab {
         let Some(record) = self.record_mut(number) else {
             return;
         };
-        if !record.heard && !matches!(event, RunEvent::Started { .. }) {
+        let starting = matches!(
+            event,
+            RunEvent::Started { .. } | RunEvent::Event(Event::Ready(_))
+        );
+        if !record.heard && !starting {
             record.heard = true;
             if self.viewing.is_none() && self.shown != Some(number) {
                 self.show_run(number, cx);
