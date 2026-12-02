@@ -110,8 +110,6 @@ pub struct HistoryEntry {
     pub duration_ms: f64,
 }
 
-// ---------------------------------------------------------------- on-disk wrappers
-
 #[derive(Serialize, Deserialize)]
 struct Versioned<T> {
     version: u32,
@@ -202,8 +200,6 @@ impl Storage {
         self.config_dir.join("snippets")
     }
 
-    // ------------------------------------------------------------ settings
-
     pub fn settings(&self) -> Settings {
         read(&self.config_dir.join("settings.json"))
     }
@@ -211,8 +207,6 @@ impl Storage {
     pub fn save_settings(&self, settings: &Settings) -> io::Result<()> {
         write(&self.config_dir.join("settings.json"), settings)
     }
-
-    // ------------------------------------------------------------ connections
 
     pub fn connections(&self) -> Vec<Connection> {
         read::<ConnectionsFile>(&self.config_dir.join("connections.json")).connections
@@ -226,8 +220,6 @@ impl Storage {
             },
         )
     }
-
-    // ------------------------------------------------------------ recent projects
 
     /// Newest first.
     pub fn recent_projects(&self) -> Vec<RecentProject> {
@@ -261,8 +253,6 @@ impl Storage {
         self.data_dir.join("recent-projects.json")
     }
 
-    // ------------------------------------------------------------ per-project settings
-
     pub fn project_settings(&self, project: &str) -> ProjectSettings {
         read::<ProjectSettingsFile>(&self.project_settings_path())
             .projects
@@ -289,8 +279,6 @@ impl Storage {
     fn project_settings_path(&self) -> PathBuf {
         self.data_dir.join("project-settings.json")
     }
-
-    // ------------------------------------------------------------ history
 
     /// Runs for `key` (a project path, a remote target key, or `None` for the sandbox), newest
     /// first.
@@ -324,8 +312,6 @@ impl Storage {
         self.data_dir.join("history").join(format!("{name}.json"))
     }
 
-    // ------------------------------------------------------------ snippets
-
     /// Project snippets (`.tinker-rs/snippets`, `.tinkerwell/snippets`) then global ones, each
     /// group sorted by label.
     pub fn snippets(&self, project: Option<&Path>) -> Vec<Snippet> {
@@ -346,8 +332,6 @@ impl Storage {
         all
     }
 }
-
-// ---------------------------------------------------------------- file helpers
 
 fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
     let text = match std::fs::read_to_string(path) {

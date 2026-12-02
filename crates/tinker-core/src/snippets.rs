@@ -67,7 +67,6 @@ pub fn parse(name: &str, text: &str, path: PathBuf, scope: SnippetScope) -> Snip
         } else if line.starts_with('@') || line.is_empty() {
             in_description = false;
         } else if in_description && let Some(d) = description.as_mut() {
-            // Continuation lines of a wrapped description.
             d.push(' ');
             d.push_str(line);
         }

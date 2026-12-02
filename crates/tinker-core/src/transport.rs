@@ -144,8 +144,6 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-// ---------------------------------------------------------------- saved connections
-
 /// A saved connection (stored in `connections.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connection {
