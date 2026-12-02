@@ -179,6 +179,18 @@ pub enum Event {
     Dump(Dump),
     Query(Query),
     Warning(Warning),
+    /// A Laravel log message (`Log::info()`, `logger()`...), from the `MessageLogged` event.
+    Log {
+        /// PSR-3 level: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`.
+        level: String,
+        message: String,
+        /// Channel that logged it (`stack`, `single`...), when known.
+        #[serde(default)]
+        channel: Option<String>,
+        /// Editor line that led to the log call.
+        #[serde(default)]
+        line: Option<u32>,
+    },
     /// Value of the last expression (or of an explicit top-level `return`).
     Result {
         value: Node,

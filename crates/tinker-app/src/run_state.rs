@@ -132,7 +132,7 @@ impl RunState {
             }),
             Event::Error(error) => self.error = Some(error),
             Event::Done(done) => self.done = Some(done),
-            Event::IntrospectResult(_) => {}
+            Event::IntrospectResult(_) | Event::Log { .. } => {}
         }
     }
 

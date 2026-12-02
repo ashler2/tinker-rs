@@ -52,6 +52,7 @@ One JSON object per line, prefixed with `\x1eTRS ` (record separator + `TRS `). 
 | `dump` | `value` (Node), `label`, `line`, `file`, `file_line` | Each `dump()`/`dd()` argument |
 | `query` | `sql`, `raw_sql`, `bindings` (Nodes), `time_ms`, `connection`, `line` | Each SQL query (Laravel/Testbench) |
 | `warning` | `level` (`warning`/`notice`/`deprecated`/`error`), `message`, `file`, `line`, `editor_line` | Non-fatal PHP error; the run continues |
+| `log` | `level` (PSR-3: `debug` … `emergency`), `message`, `channel` (e.g. `stack`, or null), `line` | Each Laravel log message (`MessageLogged`; Laravel/Testbench). `line` is the editor line that led there |
 | `result` | `value` (Node) | Code finished; value of the last expression |
 | `error` | `phase` (`boot`/`run`), `fatal`, `exception` | Uncaught throwable or PHP fatal error |
 | `introspect_result` | see above | Introspection mode only |

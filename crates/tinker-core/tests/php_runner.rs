@@ -773,3 +773,33 @@ fn laravel_tables_omit_hidden_columns() {
     assert!(!table.columns.contains(&"password".into()), "{table:?}");
     assert_eq!(table.hidden, ["password", "remember_token"]);
 }
+
+#[test]
+fn laravel_log_messages_are_events() {
+    let Some(out) =
+        laravel("Log::info('x');\nlogger()->warning('y');\nLog::channel('single')->error('z')")
+    else {
+        return;
+    };
+    let logs: Vec<_> = out
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Log {
+                level,
+                message,
+                channel,
+                line,
+            } => Some((level.as_str(), message.as_str(), channel.as_deref(), *line)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        logs,
+        [
+            ("info", "x", Some("stack"), Some(1)),
+            ("warning", "y", Some("stack"), Some(2)),
+            ("error", "z", Some("single"), Some(3)),
+        ]
+    );
+}
