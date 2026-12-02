@@ -154,3 +154,12 @@ Differences to fix:
 - The header shrinks in this order: tabs, then segment labels (ellipsis), then the PHP version, which clips from the right rather than switching cleanly to "PHP" (the header has no window width to test against). The worker word hides when the results are stacked, not at a pixel width. The palette button stays at 520 px; frame F drops it.
 - The scrim token also replaces gpui-kit's overlay colour, so the write-guard backdrop (C2) uses it too.
 - Palette commands rank by where the match starts (label start, then a later word, then anywhere), in command order within each tier, not by fuzzy score. Re-run entries sit after Run selection; only the newest shows unless the query names a run (`3`, `#3`, `re-run 3`). Our command is "Clear output", so `re` doesn't list it as G's "Clear results" does.
+
+## Visual pass fixes — results
+
+- Card header and run strip fit by measuring text (glyph advances) against the results pane width from the last frame, not by layout. The first frame after a resize may use the old width.
+- Card header: the class takes what is left, then the filter (180 px, row count inside) folds to a filter button plus the row count. Narrower still, these go in order: the row count, the mode button's label (icon only), "hidden" in the `+n hidden` chip, the `line n` link. Typing in or focusing the filter keeps it open.
+- Run strip: the selected chip always shows; pinned chips can go behind `+n`. `+n` opens a menu of the hidden runs (chip text, newest first). Stacked still shows at most 3 chips.
+- Key strip: table keys only when the key card is a table; `[ ]` only with 2+ cards; `esc back` on an expanded card; Queries, Output and error-only runs show just the editor key. Narrow drops in order: esc, columns, copy row, filter, cards, rows; the editor key stays.
+- Item 9 was already in place (muted quotes and `id` column, from Vc5); the contrast is just low in screenshots. Tests now cover it.
+- Group header SQL in Queries wraps too, like the rows.
