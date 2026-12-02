@@ -6,6 +6,7 @@ pub mod sandbox;
 pub mod sidebar;
 pub mod status_bar;
 pub mod tab;
+pub mod testbench;
 pub mod workspace;
 
 #[cfg(test)]

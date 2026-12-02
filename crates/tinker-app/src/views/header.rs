@@ -318,14 +318,28 @@ impl Workspace {
 
     fn segmented(&self, tab: &Tab, tokens: &Palette, cx: &Context<Self>) -> AnyElement {
         let remote = !tab.spec.connection.is_local();
+        let testbench = crate::views::testbench::info(tab).is_some();
         let connection_icon = match tab.spec.connection.kind {
+            _ if testbench => IconName::FlaskConical,
             ConnectionKind::Local => IconName::Laptop,
             ConnectionKind::Docker { .. } => IconName::Container,
             ConnectionKind::Ssh { .. } => IconName::Server,
         };
+        let project_icon = if testbench {
+            IconName::Package
+        } else if crate::views::sandbox::is_sandbox(&tab.spec) {
+            IconName::FlaskConical
+        } else {
+            IconName::Folder
+        };
+        let connection_label = if testbench {
+            "Testbench".to_owned()
+        } else {
+            tab.spec.connection.name.clone()
+        };
         let project = segment(
             SEGMENT_PROJECT_ID,
-            IconName::Folder,
+            project_icon,
             tab_name(&tab.spec, None).0,
             IconName::ChevronDown,
             tokens,
@@ -336,7 +350,7 @@ impl Workspace {
         let connection = segment(
             SEGMENT_CONNECTION_ID,
             connection_icon,
-            tab.spec.connection.name.clone(),
+            connection_label,
             IconName::ChevronDown,
             tokens,
             Some(Box::new(cx.listener(|this, _, window, cx| {

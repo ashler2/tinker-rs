@@ -10,6 +10,7 @@ mod results;
 mod runs;
 mod sandbox;
 mod sidebar;
+mod testbench;
 
 use crate::persist::{SavedTab, SavedWorkspace};
 use crate::run_state::Status;

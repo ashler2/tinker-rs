@@ -311,6 +311,7 @@ pub fn result_panel(tab: &Tab, focused: bool, cx: &mut Context<Tab>) -> impl Int
         .min_h_0()
         .child(header)
         .when(tab.run.is_running(), |s| s.child(progress_line(&tokens)))
+        .children(crate::views::testbench::providers_line(tab, cx))
         .child(
             div()
                 .id("results-scroll")

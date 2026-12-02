@@ -4,6 +4,7 @@ use crate::views::tab::{SessionSlot, Tab};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::StyledExt;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 pub const STATUS_BAR_ID: &str = "status-bar";
@@ -14,6 +15,8 @@ pub struct Segments {
     pub left: Vec<String>,
     /// The database driver (drawn with an icon after `left`).
     pub database: Option<String>,
+    /// Testbench: whether the workbench migrations ran (drawn after the database).
+    pub migrated: Option<bool>,
     pub right: Vec<String>,
 }
 
@@ -24,6 +27,7 @@ impl Segments {
             .iter()
             .cloned()
             .chain(self.database.clone())
+            .chain(self.migrated.map(migrated_label).map(str::to_owned))
             .collect()
     }
 }
@@ -37,6 +41,10 @@ pub fn segments(tab: &Tab) -> Segments {
         if let Some(framework) = &ready.framework {
             out.left
                 .push(format!("{} {}", framework.name, framework.version));
+        }
+        if let Some(testbench) = &ready.testbench {
+            out.left.push(format!("Testbench {}", testbench.version));
+            out.migrated = testbench.migrated;
         }
         out.database = ready.database.as_ref().map(|db| db.driver.clone());
     }
@@ -52,6 +60,10 @@ pub fn segments(tab: &Tab) -> Segments {
         out.right.push(format_bytes(done.memory_peak));
     }
     out
+}
+
+fn migrated_label(migrated: bool) -> &'static str {
+    if migrated { "migrated" } else { "not migrated" }
 }
 
 pub fn status_bar(tab: &Tab, cx: &App) -> impl IntoElement + use<> {
@@ -79,6 +91,25 @@ pub fn status_bar(tab: &Tab, cx: &App) -> impl IntoElement + use<> {
                 .border_color(tokens.border)
                 .child(theme::icon(IconName::Database, theme::ICON))
                 .child(driver),
+        );
+    }
+    if let Some(migrated) = segments.migrated {
+        left = left.child(
+            div()
+                .h_flex()
+                .h_full()
+                .px_3()
+                .gap_1p5()
+                .border_l_1()
+                .border_color(tokens.border)
+                .when(migrated, |s| {
+                    s.child(
+                        div()
+                            .text_color(tokens.ok)
+                            .child(theme::icon(IconName::Check, theme::ICON)),
+                    )
+                })
+                .child(migrated_label(migrated)),
         );
     }
     let mut right = div().h_flex().h_full().gap_4().px_3().flex_shrink_0();
