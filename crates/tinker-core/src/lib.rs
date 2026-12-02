@@ -9,6 +9,7 @@ pub mod introspect;
 pub mod path_env;
 pub mod php;
 pub mod protocol;
+pub mod queries;
 pub mod runtime;
 pub mod snippets;
 pub mod sql;
