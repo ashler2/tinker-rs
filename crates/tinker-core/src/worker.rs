@@ -161,8 +161,9 @@ pub struct Worker {
     /// Sends the `run` frame to the stdin thread; dropping it closes stdin.
     run_tx: Option<Sender<Vec<u8>>>,
     lines: Receiver<Line>,
-    stderr: Option<JoinHandle<String>>,
-    stderr_text: String,
+    stderr: Option<JoinHandle<()>>,
+    /// Filled as PHP writes; complete once the process has exited and the thread is joined.
+    stderr_buf: Arc<Mutex<Vec<u8>>>,
     /// Lines that arrived before `ready` that were not events (stray output during boot).
     boot_output: RunOutput,
 }
@@ -214,10 +215,16 @@ impl Worker {
         });
 
         let mut err_pipe = child.stderr.take().expect("piped stderr");
+        let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+        let buf = stderr_buf.clone();
         let stderr = thread::spawn(move || {
-            let mut text = String::new();
-            let _ = err_pipe.read_to_string(&mut text);
-            text
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = err_pipe.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                buf.lock().unwrap().extend_from_slice(&chunk[..n]);
+            }
         });
 
         Ok(Self {
@@ -225,7 +232,7 @@ impl Worker {
             run_tx: Some(run_tx),
             lines,
             stderr: Some(stderr),
-            stderr_text: String::new(),
+            stderr_buf,
             boot_output: RunOutput::default(),
         })
     }
@@ -267,7 +274,7 @@ impl Worker {
                 Ok(None) => {
                     self.reap();
                     break Err(WorkerError::Exited {
-                        stderr: self.stderr_text.clone(),
+                        stderr: self.stderr_now(),
                         raw: out.raw.join("\n"),
                     });
                 }
@@ -278,8 +285,10 @@ impl Worker {
         result
     }
 
-    /// Sends `code` and passes each stdout line to `on_line` until `done`, exit or timeout.
-    /// Returns how it ended plus PHP's stderr.
+    /// Sends `code`, passes each stdout line to `on_line`, and returns how it ended plus stderr.
+    ///
+    /// Returns on `done` without waiting for PHP's shutdown (often 15-20 ms); stderr is then
+    /// what was written so far, except after a fatal error, where it waits for the full text.
     pub fn run_streaming(
         mut self,
         code: &str,
@@ -293,12 +302,17 @@ impl Worker {
             let _ = tx.send(frame);
         }
         let deadline = Instant::now() + timeout;
+        let mut fatal = false;
         let end = loop {
             match self.next_line(deadline) {
                 Ok(Some(line)) => {
                     let done = match &line {
                         Line::Event(event) => match event.as_ref() {
                             Event::Done(done) => Some(done.clone()),
+                            Event::Error(error) => {
+                                fatal |= error.fatal;
+                                None
+                            }
                             _ => None,
                         },
                         _ => None,
@@ -312,8 +326,13 @@ impl Worker {
                 Err(()) => break RunEnd::TimedOut,
             }
         };
+        if matches!(end, RunEnd::Done(_)) && !fatal {
+            let stderr = self.stderr_now();
+            thread::spawn(move || self.reap());
+            return (end, stderr);
+        }
         self.reap();
-        (end, std::mem::take(&mut self.stderr_text))
+        (end, self.stderr_now())
     }
 
     /// Sends `code` and collects events until `done` (or PHP exits).
@@ -366,8 +385,12 @@ impl Worker {
             thread::sleep(Duration::from_millis(2));
         }
         if let Some(handle) = self.stderr.take() {
-            self.stderr_text = handle.join().unwrap_or_default();
+            let _ = handle.join();
         }
+    }
+
+    fn stderr_now(&self) -> String {
+        String::from_utf8_lossy(&self.stderr_buf.lock().unwrap()).into_owned()
     }
 }
 
