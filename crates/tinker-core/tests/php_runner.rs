@@ -396,6 +396,27 @@ fn boot_errors_are_reported() {
 }
 
 #[test]
+fn missing_project_dir_is_a_boot_error() {
+    let Some(php) = php() else {
+        return;
+    };
+    let config = Config {
+        project: Some("/definitely/not/a/tinker-rs/project".into()),
+        ..Config::default()
+    };
+    let result = run_once(&php, &config, "1", TIMEOUT);
+    let Err(WorkerError::Boot(error)) = result else {
+        panic!("expected boot error, got {result:?}");
+    };
+    assert_eq!(error.phase, Phase::Boot);
+    assert!(
+        error.exception.message.contains("Project directory not found"),
+        "{}",
+        error.exception.message
+    );
+}
+
+#[test]
 fn closing_stdin_before_run_exits_quietly() {
     let Some(php) = php() else {
         return;

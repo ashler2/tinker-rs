@@ -137,7 +137,8 @@ impl LocalWorker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(project) = &config.project {
+        // A missing project is reported by the runner as a boot error, not a spawn failure.
+        if let Some(project) = config.project.as_deref().filter(|p| Path::new(p).is_dir()) {
             command.current_dir(project);
         }
         let mut child = command.spawn()?;

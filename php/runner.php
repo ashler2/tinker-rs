@@ -30,13 +30,15 @@ final class Runner
         }
         Capture::$limits = (array) ($config['limits'] ?? []);
         $project = isset($config['project']) ? rtrim((string) $config['project'], '/\\') : null;
-        if ($project !== null && $project !== '') {
-            chdir($project);
-        }
 
         // Vendor deprecations during boot are noise (e.g. a newer PHP than the framework expects).
         set_error_handler(static fn (int $level) => ($level & (E_DEPRECATED | E_USER_DEPRECATED)) !== 0);
         try {
+            if ($project !== null && $project !== '') {
+                if (! is_dir($project) || ! @chdir($project)) {
+                    throw new \RuntimeException("Project directory not found: {$project}");
+                }
+            }
             $driver = Driver::select($project, $config['driver'] ?? null);
             $driver->boot((string) $project);
             $framework = $driver->framework();
