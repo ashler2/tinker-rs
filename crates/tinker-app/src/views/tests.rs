@@ -7,7 +7,10 @@ use crate::views::panels::{
     CONNECTION_LOCAL_ID, CONNECTION_SAVE_ID, NOTICE_ID, SANDBOX_ID, SETTINGS_SAVE_ID,
     SNIPPET_SAVE_GLOBAL_ID, row_id,
 };
-use crate::views::result::{ERROR_ID, OUTPUT_ID, RESULT_ID, STATUS_ID, card_id, section_id};
+use crate::views::result::{
+    ERROR_ID, OUTPUT_ID, RESULT_ID, STATUS_ID, card_id, section_id, table_button_id,
+    table_column_id, table_id, table_row_id, tree_row_id,
+};
 use crate::views::status_bar::STATUS_BAR_ID;
 use crate::views::tab::SessionSlot;
 use crate::views::tab::{CANCEL_ID, RUN_ID, Section, Tab};
@@ -79,6 +82,11 @@ impl Harness {
         self.wait_for(cx, |tab| tab.session().is_some());
         self.with_window(cx, |window, cx| window.click(RUN_ID, cx));
         self.wait_for(cx, |tab| tab.run.status == Status::Finished);
+    }
+
+    fn present(&self, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) -> bool {
+        let id = id.into();
+        self.with_window(cx, |window, _| !window.find_all(id).is_empty())
     }
 
     fn label(&self, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) -> String {
@@ -688,4 +696,114 @@ fn palette_slash_switches_project(cx: &mut TestAppContext) {
     h.with_window(cx, |window, cx| window.input("@", cx));
     assert_eq!(h.label(cx, palette_row_id(0)), "Local");
     h.press(cx, "escape");
+}
+
+fn clipboard(cx: &mut TestAppContext) -> String {
+    cx.read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn a_list_of_arrays_shows_a_sortable_filterable_table(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(
+        cx,
+        "<?php\n[['id' => 2, 'name' => 'b'], ['id' => 1, 'name' => 'a,x'], ['id' => 3, 'name' => 'c']]",
+    );
+    assert_eq!(h.label(cx, table_id(0)), "3 rows");
+    assert_eq!(h.label(cx, table_row_id(0, 0)), "2 | b");
+
+    h.click(cx, table_column_id(0, 0));
+    assert_eq!(h.label(cx, table_row_id(0, 0)), "1 | a,x");
+    h.click(cx, table_column_id(0, 0));
+    assert_eq!(h.label(cx, table_row_id(0, 0)), "3 | c");
+
+    h.click(cx, table_button_id(0, "copy-csv"));
+    assert_eq!(clipboard(cx), "id,name\r\n3,c\r\n2,b\r\n1,\"a,x\"\r\n");
+
+    h.click(cx, table_row_id(0, 1));
+    h.click(cx, table_button_id(0, "copy-row"));
+    assert_eq!(clipboard(cx), "{\n  \"id\": 2,\n  \"name\": \"b\"\n}");
+
+    let tab = h.tab(cx);
+    h.with_window(cx, |window, cx| {
+        let filter = tab.read(cx).view.tables[&0].filter.clone();
+        let focus = filter.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        window.input("A,", cx);
+    });
+    assert_eq!(h.label(cx, table_id(0)), "1 of 3 rows");
+    assert_eq!(h.label(cx, table_row_id(0, 0)), "1 | a,x");
+
+    h.click(cx, table_button_id(0, "mode-tree"));
+    assert!(!h.present(cx, table_id(0)));
+    h.click(cx, table_button_id(0, "mode-table"));
+    assert_eq!(h.label(cx, table_id(0)), "1 of 3 rows");
+}
+
+#[gpui_kit::test]
+fn users_from_the_fixture_show_as_a_table(cx: &mut TestAppContext) {
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fixtures/laravel");
+    if !fixture.join("artisan").exists() {
+        eprintln!("skipping: Laravel fixture missing");
+        return;
+    }
+    let Some(h) = open_on(cx, TargetSpec::local(canonical_project(&fixture))) else {
+        return;
+    };
+    h.run(cx, "<?php\nApp\\Models\\User::all()");
+    let count = h.label(cx, table_id(0));
+    assert!(count.ends_with(" rows"), "{count}");
+    let columns = h
+        .tab(cx)
+        .read_with(cx, |tab, _| tab.view.tables[&0].data.columns.clone());
+    assert!(columns.iter().any(|c| c == "email"), "{columns:?}");
+}
+
+#[gpui_kit::test]
+fn long_arrays_page_with_show_more(cx: &mut TestAppContext) {
+    use tinker_core::protocol::{Event, Item, Items, Key, Node};
+    use tinker_core::runtime::RunEvent;
+    let Some(h) = open(cx) else { return };
+    let value = Node::Array(Items {
+        count: 5000,
+        list: true,
+        items: (0..5000)
+            .map(|i| Item {
+                k: Key::Int(i),
+                v: Node::Int { v: i },
+            })
+            .collect(),
+        truncated: false,
+        table: None,
+    });
+    let tab = h.tab(cx);
+    tab.update(cx, |tab, cx| {
+        tab.run.apply(RunEvent::Event(Event::Result { value }));
+        cx.notify();
+    });
+    assert!(!h.present(cx, tree_row_id(0, "0/more")), "virtualised");
+    h.with_window(cx, |window, cx| {
+        tab.read(cx).view.tree_scrolls[&0].scroll_to_item(101, gpui_kit::ScrollStrategy::Top);
+        window.refresh();
+    });
+    assert_eq!(
+        h.label(cx, tree_row_id(0, "0/more")),
+        "Show 100 more (4900 hidden)"
+    );
+    h.click(cx, tree_row_id(0, "0/more"));
+    let rows = tab.read_with(cx, |tab, _| {
+        crate::value_tree::rows(&tab.run.cards[0].value, &tab.view.expansions[&0]).len()
+    });
+    assert_eq!(rows, 1 + 200 + 1);
+    h.with_window(cx, |window, cx| {
+        tab.read(cx).view.tree_scrolls[&0].scroll_to_item(201, gpui_kit::ScrollStrategy::Top);
+        window.refresh();
+    });
+    assert_eq!(
+        h.label(cx, tree_row_id(0, "0/more")),
+        "Show 100 more (4800 hidden)"
+    );
 }

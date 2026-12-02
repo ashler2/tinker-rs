@@ -1,7 +1,7 @@
 //! Flattens a value tree into display rows for the collapsible result view.
 
 use crate::plain;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use tinker_core::protocol::{Item, Items, Node, Visibility};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,23 +24,50 @@ pub struct Row {
     pub object_id: Option<u64>,
     /// For refs: the object shown elsewhere in the tree.
     pub ref_id: Option<u64>,
+    /// A "show more" row for the container at `path`, with this many children still hidden.
+    pub more: Option<usize>,
 }
 
-/// Paths the user toggled away from the default expansion.
+/// Children shown per container before a "show more" row, and how many more each click adds.
+pub const CHILD_PAGE: usize = 100;
+
+/// What the user opened, closed or asked to see more of, by row path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Expansion {
-    toggled: HashSet<String>,
+    open: HashMap<String, bool>,
+    limits: HashMap<String, usize>,
 }
 
 impl Expansion {
-    pub fn toggle(&mut self, path: &str) {
-        if !self.toggled.remove(path) {
-            self.toggled.insert(path.to_owned());
+    pub fn set(&mut self, path: &str, expanded: bool) {
+        self.open.insert(path.to_owned(), expanded);
+    }
+
+    pub fn show_more(&mut self, path: &str) {
+        let limit = self.limit(path) + CHILD_PAGE;
+        self.limits.insert(path.to_owned(), limit);
+    }
+
+    /// Opens every container above `path` and pages far enough to show it.
+    pub fn reveal(&mut self, path: &str) {
+        let parts: Vec<&str> = path.split('/').collect();
+        for end in 1..parts.len() {
+            let parent = parts[..end].join("/");
+            self.set(&parent, true);
+            if let Ok(child) = parts[end].parse::<usize>()
+                && child >= self.limit(&parent)
+            {
+                self.limits.insert(parent, child + 1);
+            }
         }
     }
 
     fn is_expanded(&self, path: &str, default: bool) -> bool {
-        default != self.toggled.contains(path)
+        self.open.get(path).copied().unwrap_or(default)
+    }
+
+    fn limit(&self, path: &str) -> usize {
+        self.limits.get(path).copied().unwrap_or(CHILD_PAGE)
     }
 }
 
@@ -92,10 +119,12 @@ fn push(
             Node::Ref { id, .. } => Some(*id),
             _ => None,
         },
+        more: None,
     });
     if expanded {
         let count = children.len();
-        for (i, child) in children.into_iter().enumerate() {
+        let limit = expansion.limit(&path);
+        for (i, child) in children.into_iter().enumerate().take(limit) {
             push(
                 out,
                 child.node,
@@ -107,7 +136,42 @@ fn push(
                 expansion,
             );
         }
+        if count > limit {
+            out.push(Row {
+                path: format!("{path}/more"),
+                depth: depth + 1,
+                key: None,
+                visibility: None,
+                badge: "",
+                class: None,
+                text: format!(
+                    "Show {} more ({} hidden)",
+                    CHILD_PAGE.min(count - limit),
+                    count - limit
+                ),
+                expandable: false,
+                expanded: false,
+                truncated: false,
+                object_id: None,
+                ref_id: None,
+                more: Some(count - limit),
+            });
+        }
     }
+}
+
+/// Path of the row that shows object `id` in full (not as a ref).
+pub fn find_object(node: &Node, id: u64) -> Option<String> {
+    fn walk(node: &Node, id: u64, path: String) -> Option<String> {
+        if object_id(node) == Some(id) {
+            return Some(path);
+        }
+        children(node)
+            .into_iter()
+            .enumerate()
+            .find_map(|(i, child)| walk(child.node, id, format!("{path}/{i}")))
+    }
+    walk(node, id, "0".into())
 }
 
 fn items_children(items: &[Item]) -> Vec<Child<'_>> {
@@ -291,10 +355,10 @@ mod tests {
     fn toggling_overrides_the_default() {
         let value = list(vec![list(vec![Node::Null])]);
         let mut expansion = Expansion::default();
-        expansion.toggle("0");
+        expansion.set("0", false);
         assert_eq!(rows(&value, &expansion).len(), 1);
-        expansion.toggle("0");
-        expansion.toggle("0/0");
+        expansion.set("0", true);
+        expansion.set("0/0", false);
         let rows = rows(&value, &expansion);
         assert_eq!(rows.len(), 2);
         assert!(!rows[1].expanded);
@@ -339,5 +403,49 @@ mod tests {
         assert!(rows[0].truncated);
         assert_eq!(rows[0].text, "500 items");
         assert!(!rows[0].expandable);
+    }
+
+    #[test]
+    fn long_containers_page_their_children() {
+        let value = list((0..5000).map(|v| Node::Int { v }).collect());
+        let mut expansion = Expansion::default();
+        let shown = rows(&value, &expansion);
+        assert_eq!(shown.len(), 1 + CHILD_PAGE + 1);
+        let more = shown.last().unwrap();
+        assert_eq!(more.more, Some(5000 - CHILD_PAGE));
+        assert_eq!(more.path, "0/more");
+        assert_eq!(more.text, "Show 100 more (4900 hidden)");
+
+        expansion.show_more("0");
+        assert_eq!(rows(&value, &expansion).len(), 1 + 2 * CHILD_PAGE + 1);
+    }
+
+    #[test]
+    fn reveal_opens_parents_and_pages_to_the_object() {
+        let target = Node::Object {
+            class: "Target".into(),
+            id: 7,
+            props: vec![],
+            truncated: false,
+        };
+        let mut inner: Vec<Node> = (0..150).map(|v| Node::Int { v }).collect();
+        inner.push(target);
+        let value = list(
+            (0..5)
+                .map(|_| list(vec![Node::Null]))
+                .chain([list(inner)])
+                .collect(),
+        );
+        let path = find_object(&value, 7).unwrap();
+        assert_eq!(path, "0/5/150");
+        assert_eq!(find_object(&value, 8), None);
+
+        let mut expansion = Expansion::default();
+        expansion.reveal(&path);
+        let rows = rows(&value, &expansion);
+        assert!(
+            rows.iter()
+                .any(|r| r.path == path && r.object_id == Some(7))
+        );
     }
 }

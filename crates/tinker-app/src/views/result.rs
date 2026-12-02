@@ -1,11 +1,14 @@
 use crate::plain;
 use crate::run_state::{Card, FrameGroup, Status, format_ms, group_frames, short_path};
 use crate::value_tree::{self, Row};
-use crate::views::tab::{Section, Tab};
+use crate::views::tab::{Section, Tab, TableUi};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Selectable, Sizable, StyledExt};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::rc::Rc;
 use tinker_core::protocol::{Exception, Phase, Query, Warning};
 use tinker_core::runtime::Outcome;
 
@@ -92,9 +95,9 @@ pub fn result_panel(tab: &Tab, cx: &mut Context<Tab>) -> impl IntoElement + use<
     );
 
     let body = match tab.view.section {
-        Section::Result => result_section(tab, cx).into_any_element(),
-        Section::Queries => queries_section(tab, cx).into_any_element(),
-        Section::Output => output_section(tab, cx).into_any_element(),
+        Section::Result => result_section(tab, cx),
+        Section::Queries => vec![queries_section(tab, cx).into_any_element()],
+        Section::Output => vec![output_section(tab, cx).into_any_element()],
     };
 
     div()
@@ -111,11 +114,14 @@ pub fn result_panel(tab: &Tab, cx: &mut Context<Tab>) -> impl IntoElement + use<
         .child(
             div()
                 .id("results-scroll")
+                .track_scroll(&tab.view.scroll)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .p_2()
-                .child(body),
+                .v_flex()
+                .gap_2()
+                .children(body),
         )
 }
 
@@ -141,6 +147,46 @@ fn empty(text: &str, cx: &App) -> Div {
         .child(text.to_owned())
 }
 
+pub const EMPTY_ID: &str = "result-empty";
+
+fn empty_state(tab: &Tab, cx: &App) -> AnyElement {
+    let shortcut = crate::app::shortcut;
+    let lines: Vec<String> = match tab.run.status {
+        Status::Running => vec!["Waiting for output…".into()],
+        Status::Finished => {
+            vec!["No result: the code returned nothing and printed nothing.".into()]
+        }
+        Status::Idle => {
+            let mut lines = vec![format!(
+                "Press Run ({}) to execute the code.",
+                shortcut("run", cx)
+            )];
+            if tab.spec.project.is_none() && tab.spec.connection.is_local() {
+                lines.push(format!(
+                    "Sandbox: plain PHP with no project. Open a project ({}) to use its classes.",
+                    shortcut("open_project", cx)
+                ));
+            }
+            lines.push(format!(
+                "{} opens the command palette.",
+                shortcut("command_palette", cx)
+            ));
+            lines
+        }
+    };
+    div()
+        .id(EMPTY_ID)
+        .test_support()
+        .aria_label(lines[0].clone())
+        .v_flex()
+        .gap_1()
+        .p_2()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .children(lines.into_iter().map(|line| div().child(line)))
+        .into_any_element()
+}
+
 fn code_size(cx: &App) -> Pixels {
     cx.theme().mono_font_size
 }
@@ -149,11 +195,22 @@ fn mono(cx: &App) -> SharedString {
     cx.theme().mono_font_family.clone()
 }
 
-fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Div {
+/// How many scroll children come before the first value card.
+pub fn leading_children(tab: &Tab) -> usize {
     let run = &tab.run;
-    let mut list = div().v_flex().gap_2();
+    let problem = run.error.is_some()
+        || matches!(
+            run.outcome(),
+            Some(Outcome::Failed(_) | Outcome::Exited | Outcome::TimedOut)
+        );
+    usize::from(problem) + run.warnings.len()
+}
+
+fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
+    let run = &tab.run;
+    let mut list = Vec::new();
     if let Some(error) = &run.error {
-        list = list.child(error_card(tab, error.phase, &error.exception, cx));
+        list.push(error_card(tab, error.phase, &error.exception, cx));
     } else if let Some(outcome) = run.outcome() {
         let reason = match outcome {
             Outcome::Failed(reason) => Some(("Could not run PHP", reason.clone())),
@@ -165,22 +222,17 @@ fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Div {
             _ => None,
         };
         if let Some((title, message)) = reason {
-            list = list.child(problem_card(title, &message, cx));
+            list.push(problem_card(title, &message, cx).into_any_element());
         }
     }
     for warning in &run.warnings {
-        list = list.child(warning_card(tab, warning, cx));
+        list.push(warning_card(tab, warning, cx).into_any_element());
     }
     for (index, card) in run.cards.iter().enumerate() {
-        list = list.child(value_card(tab, index, card, cx));
+        list.push(value_card(tab, index, card, cx));
     }
     if run.is_empty() {
-        let text = match run.status {
-            Status::Running => "Waiting for output…",
-            Status::Finished => "No result.",
-            Status::Idle => "Press Run to execute the code.",
-        };
-        list = list.child(empty(text, cx));
+        list.push(empty_state(tab, cx));
     }
     list
 }
@@ -424,6 +476,8 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
         );
     }
 
+    let table = tab.view.tables.get(&index);
+    let mut controls = None;
     let body = if tab.view.plain {
         div()
             .font_family(mono(cx))
@@ -433,17 +487,16 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
                 text.lines()
                     .map(|line| div().min_h(px(16.)).child(line.replace(' ', "\u{a0}"))),
             )
-    } else {
-        let expansion = tab.view.expansions.get(&index).cloned().unwrap_or_default();
-        let rows = value_tree::rows(&card.value, &expansion);
-        let mut body = div()
-            .v_flex()
-            .font_family(mono(cx))
-            .text_size(code_size(cx));
-        for row in rows {
-            body = body.child(tree_row(tab, index, row, cx));
+            .into_any_element()
+    } else if let Some(table) = table {
+        controls = Some(table_controls(index, table, cx));
+        if table.tree {
+            tree_body(tab, index, card, cx)
+        } else {
+            table_body(index, table, cx)
         }
-        body
+    } else {
+        tree_body(tab, index, card, cx)
     };
 
     div()
@@ -457,11 +510,261 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
         .border_1()
         .border_color(border)
         .child(head)
+        .children(controls)
         .child(body)
         .into_any_element()
 }
 
-fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> Stateful<Div> {
+/// Height of one tree or table row; fixed so long lists can be virtualised.
+pub fn row_height(cx: &App) -> Pixels {
+    px((code_size(cx).as_f32() * 1.6).round())
+}
+
+/// Trees with more rows than this scroll inside their card, rendering only what is visible.
+pub const TREE_VIRTUAL_ROWS: usize = 40;
+const TREE_VISIBLE_ROWS: usize = 24;
+const TABLE_VISIBLE_ROWS: usize = 16;
+
+pub fn tree_row_id(card: usize, path: &str) -> ElementId {
+    ElementId::Name(format!("row-{card}-{path}").into())
+}
+
+pub fn table_id(card: usize) -> ElementId {
+    ElementId::Name(format!("table-{card}").into())
+}
+
+pub fn table_row_id(card: usize, row: usize) -> ElementId {
+    ElementId::Name(format!("table-row-{card}-{row}").into())
+}
+
+pub fn table_column_id(card: usize, column: usize) -> ElementId {
+    ElementId::Name(format!("table-col-{card}-{column}").into())
+}
+
+pub fn table_button_id(card: usize, name: &str) -> ElementId {
+    ElementId::Name(format!("table-{name}-{card}").into())
+}
+
+fn tree_body(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> AnyElement {
+    let expansion = tab.view.expansions.get(&index).cloned().unwrap_or_default();
+    let rows = value_tree::rows(&card.value, &expansion);
+    let base = div()
+        .v_flex()
+        .font_family(mono(cx))
+        .text_size(code_size(cx));
+    if rows.len() <= TREE_VIRTUAL_ROWS {
+        return base
+            .children(rows.into_iter().map(|row| tree_row(tab, index, row, cx)))
+            .into_any_element();
+    }
+    let height = row_height(cx) * TREE_VISIBLE_ROWS as f32;
+    let scroll = tab
+        .view
+        .tree_scrolls
+        .get(&index)
+        .cloned()
+        .unwrap_or_default();
+    let rows = Rc::new(rows);
+    let count = rows.len();
+    base.child(
+        uniform_list(
+            ElementId::Name(format!("tree-{index}").into()),
+            count,
+            cx.processor(move |tab, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|i| tree_row(tab, index, rows[i].clone(), cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&scroll)
+        .h(height),
+    )
+    .into_any_element()
+}
+
+fn table_controls(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let total = table.data.rows.len();
+    let shown = table.view.len();
+    let count = if shown == total {
+        format!("{total} row{}", if total == 1 { "" } else { "s" })
+    } else {
+        format!("{shown} of {total} rows")
+    };
+    let mode = |name: &str, label: &'static str, tree: bool, cx: &mut Context<Tab>| {
+        Button::new(table_button_id(index, name))
+            .ghost()
+            .xsmall()
+            .label(label)
+            .selected(table.tree == tree)
+            .on_click(cx.listener(move |tab, _, _, cx| {
+                if let Some(table) = tab.view.tables.get_mut(&index) {
+                    table.tree = tree;
+                }
+                cx.notify();
+            }))
+    };
+    let mut bar = div()
+        .h_flex()
+        .gap_1()
+        .items_center()
+        .child(mode("mode-table", "Table", false, cx))
+        .child(mode("mode-tree", "Tree", true, cx));
+    if !table.tree {
+        bar = bar
+            .child(
+                div()
+                    .w(px(200.))
+                    .child(Input::new(&table.filter).xsmall().cleanable(true)),
+            )
+            .child(
+                div()
+                    .id(table_id(index))
+                    .test_support()
+                    .aria_label(count.clone())
+                    .text_xs()
+                    .text_color(muted)
+                    .child(count)
+                    .into_any_element(),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new(table_button_id(index, "copy-row"))
+                    .ghost()
+                    .xsmall()
+                    .label("Copy row as JSON")
+                    .disabled(table.selected.is_none())
+                    .on_click(cx.listener(move |tab, _, _, cx| tab.copy_table_row(index, cx))),
+            )
+            .child(
+                Button::new(table_button_id(index, "copy-csv"))
+                    .ghost()
+                    .xsmall()
+                    .label("Copy CSV")
+                    .on_click(cx.listener(move |tab, _, _, cx| tab.copy_table_csv(index, cx))),
+            );
+    }
+    bar.into_any_element()
+}
+
+fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElement {
+    let theme = cx.theme();
+    let (border, muted) = (theme.border, theme.muted_foreground);
+    let row_h = row_height(cx);
+    let char_w = code_size(cx).as_f32() * 0.62;
+    let widths: Rc<Vec<Pixels>> = Rc::new(
+        table
+            .widths
+            .iter()
+            .map(|&chars| px((chars as f32 * char_w + 16.).round()))
+            .collect(),
+    );
+    let total: Pixels = widths.iter().fold(px(0.), |sum, w| sum + *w);
+
+    let mut header = div()
+        .h_flex()
+        .h(row_h)
+        .border_b_1()
+        .border_color(border)
+        .text_color(muted);
+    for (column, name) in table.data.columns.iter().enumerate() {
+        let arrow = match table.sort {
+            Some(sort) if sort.column == column && sort.ascending => " ▲",
+            Some(sort) if sort.column == column => " ▼",
+            _ => "",
+        };
+        header = header.child(
+            div()
+                .id(table_column_id(index, column))
+                .w(widths[column])
+                .flex_none()
+                .px_2()
+                .truncate()
+                .font_semibold()
+                .cursor_pointer()
+                .hover(|s| s.text_color(theme.foreground))
+                .child(format!("{name}{arrow}"))
+                .on_click(cx.listener(move |tab, _, _, cx| tab.sort_table(index, column, cx)))
+                .test_support()
+                .aria_label(name.clone()),
+        );
+    }
+
+    let rows = table.view.clone();
+    let count = rows.len();
+    let height = row_h * count.clamp(1, TABLE_VISIBLE_ROWS) as f32;
+    let list = uniform_list(
+        ElementId::Name(format!("table-rows-{index}").into()),
+        count,
+        cx.processor(move |tab, range: std::ops::Range<usize>, _, cx| {
+            let Some(table) = tab.view.tables.get(&index) else {
+                return Vec::new();
+            };
+            let theme = cx.theme();
+            let (accent, hover) = (theme.accent, theme.secondary_hover);
+            range
+                .map(|position| {
+                    let row = rows[position];
+                    let texts = table.data.row_texts(row);
+                    div()
+                        .id(table_row_id(index, position))
+                        .h_flex()
+                        .h(row_h)
+                        .cursor_pointer()
+                        .when(table.selected == Some(row), |s| s.bg(accent))
+                        .hover(move |s| s.bg(hover))
+                        .children(texts.iter().zip(widths.iter()).map(|(text, width)| {
+                            div()
+                                .w(*width)
+                                .flex_none()
+                                .px_2()
+                                .truncate()
+                                .child(text.clone())
+                        }))
+                        .on_click(cx.listener(move |tab, _, _, cx| {
+                            if let Some(table) = tab.view.tables.get_mut(&index) {
+                                table.selected = Some(row);
+                            }
+                            cx.notify();
+                        }))
+                        .test_support()
+                        .aria_label(texts.join(" | "))
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&table.scroll)
+    .h(height);
+
+    let content = div()
+        .v_flex()
+        .w(total)
+        .flex_none()
+        .font_family(mono(cx))
+        .text_size(code_size(cx))
+        .child(header)
+        .child(list);
+    let content = if count == 0 {
+        content.child(
+            div()
+                .p_2()
+                .text_sm()
+                .text_color(muted)
+                .child("No rows match the filter."),
+        )
+    } else {
+        content
+    };
+    div()
+        .id(ElementId::Name(format!("table-scroll-{index}").into()))
+        .w_full()
+        .overflow_x_scroll()
+        .child(content)
+        .into_any_element()
+}
+
+fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> AnyElement {
     let theme = cx.theme();
     let (muted, accent, link, warning) = (
         theme.muted_foreground,
@@ -469,6 +772,23 @@ fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> Stateful
         theme.link,
         theme.warning,
     );
+    let row_h = row_height(cx);
+    if row.more.is_some() {
+        let parent = row.path.trim_end_matches("/more").to_owned();
+        return div()
+            .id(tree_row_id(card, &row.path))
+            .h_flex()
+            .h(row_h)
+            .pl(px(row.depth as f32 * 14. + 10.))
+            .text_color(link)
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .child(row.text.clone())
+            .on_click(cx.listener(move |tab, _, _, cx| tab.show_more(card, &parent, cx)))
+            .test_support()
+            .aria_label(row.text)
+            .into_any_element();
+    }
     let highlighted = row.object_id.is_some() && row.object_id == tab.view.highlighted;
     let disclosure = match (row.expandable, row.expanded) {
         (false, _) => " ",
@@ -476,8 +796,12 @@ fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> Stateful
         (true, false) => "▸",
     };
     let mut line = div()
-        .id(ElementId::Name(format!("row-{card}-{}", row.path).into()))
+        .id(tree_row_id(card, &row.path))
         .h_flex()
+        .h(row_h)
+        .flex_none()
+        .whitespace_nowrap()
+        .overflow_hidden()
         .gap_1()
         .pl(px(row.depth as f32 * 14.))
         .rounded_sm()
@@ -510,8 +834,8 @@ fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> Stateful
                 .text_color(link)
                 .cursor_pointer()
                 .on_click(cx.listener(move |tab, _, _, cx| {
-                    tab.view.highlighted = Some(id);
-                    cx.notify();
+                    cx.stop_propagation();
+                    tab.follow_ref(id, cx);
                 })),
         ),
         None => line.child(text),
@@ -520,12 +844,12 @@ fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> Stateful
         line = line.child(div().text_xs().text_color(warning).child("truncated"));
     }
     if row.expandable {
-        let path = row.path.clone();
+        let (path, expanded) = (row.path.clone(), row.expanded);
         line = line
             .cursor_pointer()
-            .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_row(card, &path, cx)));
+            .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_row(card, &path, expanded, cx)));
     }
-    line
+    line.into_any_element()
 }
 
 fn queries_section(tab: &Tab, cx: &App) -> Div {

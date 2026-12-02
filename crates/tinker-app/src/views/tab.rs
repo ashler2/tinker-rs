@@ -1,13 +1,15 @@
 use crate::run_state::RunState;
-use crate::value_tree::Expansion;
+use crate::table::{Sort, TableData};
+use crate::value_tree::{self, Expansion};
 use crate::views::result::result_panel;
 use futures::StreamExt;
 use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, Position};
 use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use tinker_core::runtime::{
@@ -30,14 +32,41 @@ pub enum Section {
     Output,
 }
 
+/// Table view state of one result card.
+pub struct TableUi {
+    pub data: Rc<TableData>,
+    pub widths: Vec<usize>,
+    pub sort: Option<Sort>,
+    pub filter: Entity<InputState>,
+    /// Data row indexes after filter and sort.
+    pub view: Rc<Vec<usize>>,
+    /// Showing the tree instead of the table.
+    pub tree: bool,
+    pub selected: Option<usize>,
+    pub scroll: UniformListScrollHandle,
+    _filter_changes: Subscription,
+}
+
+impl TableUi {
+    fn refresh(&mut self, cx: &App) {
+        let filter = self.filter.read(cx).value();
+        self.view = Rc::new(self.data.view(self.sort, &filter));
+    }
+}
+
 /// Per-run UI state of the result panel (what's expanded, which section is showing).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ResultView {
     pub section: Section,
     pub plain: bool,
     pub expansions: HashMap<usize, Expansion>,
     pub open_vendor_groups: HashSet<usize>,
     pub highlighted: Option<u64>,
+    pub tables: HashMap<usize, TableUi>,
+    pub tree_scrolls: HashMap<usize, UniformListScrollHandle>,
+    pub scroll: ScrollHandle,
+    /// A ref target to bring into view on the next frame: (card, row index).
+    pub pending_scroll: Option<(usize, usize)>,
 }
 
 impl ResultView {
@@ -45,6 +74,7 @@ impl ResultView {
         *self = Self {
             section: self.section,
             plain: self.plain,
+            scroll: self.scroll.clone(),
             ..Self::default()
         };
     }
@@ -390,9 +420,133 @@ impl Tab {
         });
     }
 
-    pub fn toggle_row(&mut self, card: usize, path: &str, cx: &mut Context<Self>) {
-        self.view.expansions.entry(card).or_default().toggle(path);
+    pub fn toggle_row(&mut self, card: usize, path: &str, expanded: bool, cx: &mut Context<Self>) {
+        self.view
+            .expansions
+            .entry(card)
+            .or_default()
+            .set(path, !expanded);
         cx.notify();
+    }
+
+    pub fn show_more(&mut self, card: usize, path: &str, cx: &mut Context<Self>) {
+        self.view
+            .expansions
+            .entry(card)
+            .or_default()
+            .show_more(path);
+        cx.notify();
+    }
+
+    /// Highlights object `id` and scrolls to where it is shown in full.
+    pub fn follow_ref(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.view.highlighted = Some(id);
+        let found =
+            self.run.cards.iter().enumerate().find_map(|(card, c)| {
+                value_tree::find_object(&c.value, id).map(|path| (card, path))
+            });
+        if let Some((card, path)) = found {
+            let expansion = self.view.expansions.entry(card).or_default();
+            expansion.reveal(&path);
+            let rows = value_tree::rows(&self.run.cards[card].value, expansion);
+            if let Some(row) = rows.iter().position(|r| r.path == path) {
+                self.view.pending_scroll = Some((card, row));
+                if let Some(table) = self.view.tables.get_mut(&card) {
+                    table.tree = true;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Creates table state for result cards the runner marked as tables.
+    fn ensure_tables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (index, card) in self.run.cards.iter().enumerate() {
+            self.view.tree_scrolls.entry(index).or_default();
+            if self.view.tables.contains_key(&index) {
+                continue;
+            }
+            let Some(data) = TableData::from_node(&card.value) else {
+                continue;
+            };
+            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows"));
+            let changes = cx.subscribe(&filter, move |tab, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(table) = tab.view.tables.get_mut(&index)
+                {
+                    table.refresh(cx);
+                    table.selected = None;
+                    cx.notify();
+                }
+            });
+            let view = Rc::new((0..data.rows.len()).collect());
+            self.view.tables.insert(
+                index,
+                TableUi {
+                    widths: data.column_chars(),
+                    data: Rc::new(data),
+                    sort: None,
+                    filter,
+                    view,
+                    tree: false,
+                    selected: None,
+                    scroll: UniformListScrollHandle::new(),
+                    _filter_changes: changes,
+                },
+            );
+        }
+    }
+
+    fn apply_pending_scroll(&mut self, cx: &App) {
+        let Some((card, row)) = self.view.pending_scroll.take() else {
+            return;
+        };
+        let child = crate::views::result::leading_children(self) + card;
+        let expansion = self.view.expansions.get(&card).cloned().unwrap_or_default();
+        let rows = value_tree::rows(&self.run.cards[card].value, &expansion).len();
+        let scroll = &self.view.scroll;
+        if rows > crate::views::result::TREE_VIRTUAL_ROWS {
+            if let Some(tree) = self.view.tree_scrolls.get(&card) {
+                tree.scroll_to_item(row, ScrollStrategy::Center);
+            }
+            scroll.scroll_to_item(child);
+            return;
+        }
+        let Some(card_bounds) = scroll.bounds_for_item(child) else {
+            scroll.scroll_to_item(child);
+            return;
+        };
+        let viewport = scroll.bounds();
+        let offset = scroll.offset();
+        let top = card_bounds.origin.y - viewport.origin.y - offset.y;
+        let target = top + px(30.) + crate::views::result::row_height(cx) * row as f32;
+        let y = (target - viewport.size.height / 3.)
+            .max(px(0.))
+            .min(scroll.max_offset().y);
+        scroll.set_offset(point(offset.x, -y));
+    }
+
+    pub fn sort_table(&mut self, card: usize, column: usize, cx: &mut Context<Self>) {
+        if let Some(table) = self.view.tables.get_mut(&card) {
+            table.sort = Sort::cycle(table.sort, column);
+            table.refresh(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn copy_table_csv(&self, card: usize, cx: &mut Context<Self>) {
+        if let Some(table) = self.view.tables.get(&card) {
+            let all = table.data.view(table.sort, "");
+            cx.write_to_clipboard(ClipboardItem::new_string(table.data.csv(&all)));
+        }
+    }
+
+    pub fn copy_table_row(&self, card: usize, cx: &mut Context<Self>) {
+        if let Some(table) = self.view.tables.get(&card)
+            && let Some(row) = table.selected
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(table.data.row_json(row)));
+        }
     }
 
     pub fn open_in_editor(&self, file: &str, line: u32) {
@@ -408,7 +562,9 @@ pub const CANCEL_ID: &str = "cancel";
 pub const CLEAR_ID: &str = "clear";
 
 impl Render for Tab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_tables(window, cx);
+        self.apply_pending_scroll(cx);
         let running = self.run.is_running();
         let mut toolbar = div().h_flex().gap_2();
         toolbar = if running {

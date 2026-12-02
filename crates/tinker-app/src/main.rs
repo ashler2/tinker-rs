@@ -7,6 +7,7 @@ mod palette;
 mod persist;
 mod plain;
 mod run_state;
+mod table;
 mod value_tree;
 mod views;
 
