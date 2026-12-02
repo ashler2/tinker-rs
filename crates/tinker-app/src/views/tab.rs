@@ -245,8 +245,9 @@ impl Tab {
             }));
             editor
         });
-        let edits = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+        let edits = cx.subscribe(&editor, |tab, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                tab.clear_editor_marks(cx);
                 cx.emit(TabEvent::Edited);
                 cx.notify();
             }
@@ -632,6 +633,7 @@ impl Tab {
             self.shown = None;
             self.show_run(number, cx);
         }
+        self.clear_editor_marks(cx);
         self.run_pressed = Some(std::time::Instant::now());
         self.start_ticker(cx);
         match &self.session {
@@ -919,7 +921,23 @@ impl Tab {
                 set.clear();
                 set.extend(diagnostics);
             }
+            editor.clear_diagnostic_popover(cx);
+            editor.clear_hover_state(cx);
             cx.notify();
+        });
+    }
+
+    /// Drops the last run's markers and any popover showing one, which no longer match the code.
+    fn clear_editor_marks(&self, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| {
+            let marked = editor.diagnostics().is_some_and(|set| !set.is_empty());
+            if let Some(set) = editor.diagnostics_mut() {
+                set.clear();
+            }
+            editor.clear_diagnostic_popover(cx);
+            if marked {
+                cx.notify();
+            }
         });
     }
 

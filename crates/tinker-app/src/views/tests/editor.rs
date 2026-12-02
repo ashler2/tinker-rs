@@ -376,3 +376,49 @@ fn run_button_is_filled_with_the_accent(cx: &mut TestAppContext) {
     }
     assert!(h.label(cx, RUN_ID).starts_with("Run"));
 }
+
+fn editor_marks(h: &Harness, cx: &mut TestAppContext) -> (usize, bool) {
+    let tab = h.tab(cx);
+    tab.read_with(cx, |tab, cx| {
+        let editor = tab.editor.read(cx);
+        (
+            editor.diagnostics().map_or(0, |set| set.len()),
+            editor.diagnostic_popover().is_some(),
+        )
+    })
+}
+
+#[gpui_kit::test]
+fn editing_and_rerunning_clear_the_error_marker_and_its_popover(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(cx, "<?php\n$user = null;\n$user->name();");
+    let tab = h.tab(cx);
+    let entry = tab.read_with(cx, |tab, cx| {
+        let editor = tab.editor.read(cx);
+        editor
+            .diagnostics()
+            .and_then(|set| set.iter().next().cloned())
+    });
+    let entry = entry.expect("the failing line is marked");
+    let hover = |cx: &mut TestAppContext| {
+        let entry = entry.clone();
+        h.with_window(cx, |_, cx| {
+            let editor = tab.read(cx).editor.clone();
+            editor.update(cx, |editor, cx| editor.present_diagnostic(entry, cx));
+        });
+    };
+    hover(cx);
+    assert_eq!(editor_marks(&h, cx), (1, true));
+
+    type_text(&h, cx, " ");
+    assert_eq!(editor_marks(&h, cx), (0, false), "typing clears them");
+
+    h.set_code(cx, "<?php\n1 + 1");
+    hover(cx);
+    h.with_window(cx, |window, cx| window.click(RUN_ID, cx));
+    h.wait_for(cx, |tab| {
+        tab.latest_state()
+            .is_some_and(|s| s.status == Status::Finished)
+    });
+    assert_eq!(editor_marks(&h, cx), (0, false), "a clean run clears them");
+}
