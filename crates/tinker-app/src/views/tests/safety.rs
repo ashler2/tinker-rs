@@ -310,3 +310,57 @@ fn connections_dialog_sets_the_environment(cx: &mut TestAppContext) {
     h.click(cx, CONNECTION_SAVE_ID);
     assert_eq!(h.storage().connections()[0].env, None);
 }
+
+const B_CODE: &str = "$user = User::first();
+User::all()
+    ->map(fn ($u) => [
+        'name' => $u->name,
+        'sessions' => DB::table('sessions')->where('user_id', $u->id)->count(),
+    ]);
+
+User::whereKey(0)->update(['name' => 'nobody']);";
+
+#[gpui_kit::test]
+fn queries_group_the_n_plus_one_and_mark_writes(cx: &mut TestAppContext) {
+    use crate::views::queries::{
+        GROUPED_ID, IN_ORDER_ID, QUERIES_BADGE_ID, QUERIES_SUMMARY_ID, group_hint_id, group_id,
+        group_more_id, query_id, query_write_id,
+    };
+    let Some(fixture) = crate::completion::laravel_fixture() else {
+        return;
+    };
+    let Some(h) = open_on(cx, TargetSpec::local(fixture)) else {
+        return;
+    };
+    h.run(cx, B_CODE);
+    assert_eq!(h.label(cx, QUERIES_BADGE_ID), "danger");
+    let tab = h.tab(cx);
+    tab.update(cx, |tab, cx| {
+        tab.view.section = Section::Queries;
+        cx.notify();
+    });
+    let summary = h.label(cx, QUERIES_SUMMARY_ID);
+    assert!(summary.starts_with("13 queries"), "{summary}");
+    assert!(summary.ends_with("1 repeated 1 write"), "{summary}");
+    assert_eq!(h.label(cx, group_id(0)), "×10 N+1 line 5");
+    assert!(h.present(cx, query_id(2)));
+    assert!(!h.present(cx, query_id(5)));
+    assert_eq!(h.label(cx, group_more_id(0)), "Show 7 more");
+    assert!(
+        h.label(cx, group_hint_id(0))
+            .starts_with("The same query ran 10 times from line 5.")
+    );
+    assert!(h.present(cx, query_write_id(12)));
+    assert!(h.label(cx, query_id(12)).starts_with("update"));
+
+    h.click(cx, group_more_id(0));
+    assert!(h.present(cx, query_id(11)));
+    h.click(cx, IN_ORDER_ID);
+    assert!(!h.present(cx, group_id(0)));
+    assert!(h.present(cx, query_id(11)));
+    h.click(cx, GROUPED_ID);
+    assert!(h.present(cx, group_id(0)));
+
+    h.run(cx, "<?php\nforeach ([1, 2] as $i) { User::find($i); }");
+    assert_eq!(h.label(cx, QUERIES_BADGE_ID), "warn");
+}

@@ -155,6 +155,7 @@ impl Workspace {
         let settings = runtime.storage().settings();
         crate::theme::apply(settings.theme, settings.font_size, window, cx);
         cx.set_global(Autocomplete(settings.autocomplete));
+        cx.set_global(crate::views::queries::SlowQueryMs(settings.slow_query_ms));
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             crate::theme::apply(this.settings.theme, this.settings.font_size, window, cx);
         });
@@ -858,6 +859,9 @@ impl Workspace {
         });
         Theme::global_mut(cx).mono_font_size = px(change.settings.font_size);
         cx.set_global(Autocomplete(change.settings.autocomplete));
+        cx.set_global(crate::views::queries::SlowQueryMs(
+            change.settings.slow_query_ms,
+        ));
         let timeout = Duration::from_secs(change.settings.run_timeout_secs);
         for tab in &self.tabs {
             tab.update(cx, |tab, cx| {

@@ -1,6 +1,6 @@
 use crate::plain;
 use crate::run_state::{
-    Card, CardKind, FrameGroup, RunState, Status, StreamKind, StreamLine, WarningGroup, format_ms,
+    Card, CardKind, FrameGroup, RunState, Status, StreamKind, StreamLine, WarningGroup,
     format_stamp, group_frames, result_line, short_path,
 };
 use crate::theme::{self, Palette};
@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledE
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::rc::Rc;
-use tinker_core::protocol::{Exception, Node, Phase, Query, Warning};
+use tinker_core::protocol::{Exception, Node, Phase, Warning};
 use tinker_core::runtime::Outcome;
 
 pub const RESULT_ID: &str = "result";
@@ -24,10 +24,6 @@ pub const OUTPUT_ID: &str = "output";
 
 pub fn card_id(index: usize) -> ElementId {
     ElementId::Name(format!("card-{index}").into())
-}
-
-pub fn query_id(index: usize) -> ElementId {
-    ElementId::Name(format!("query-{index}").into())
 }
 
 pub fn section_id(section: Section) -> &'static str {
@@ -120,7 +116,7 @@ fn results_header(tab: &Tab, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElem
     let results = run.cards.len() + usize::from(failed);
     let result_badge =
         (results > 0).then(|| (results.to_string(), failed.then_some(tokens.danger)));
-    let queries_badge = (!run.queries.is_empty()).then(|| (run.queries.len().to_string(), None));
+    let queries_badge = crate::views::queries::badge(tab, tokens, cx);
     let groups = run.warning_groups().len();
     let lines = run.stream.len() + groups;
     let output_badge =
@@ -164,6 +160,7 @@ fn results_header(tab: &Tab, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElem
             tokens,
             cx,
         ))
+        .children(crate::views::queries::badge_marker(tab, cx))
         .child(div().flex_1())
         .child(
             div()
@@ -298,7 +295,7 @@ pub fn result_panel(tab: &Tab, focused: bool, cx: &mut Context<Tab>) -> impl Int
     let header = results_header(tab, &tokens, cx);
     let body = match tab.view.section {
         Section::Result => result_section(tab, cx),
-        Section::Queries => vec![queries_section(tab, cx).into_any_element()],
+        Section::Queries => vec![crate::views::queries::section(tab, cx)],
         Section::Output => vec![output_section(tab, cx).into_any_element()],
     };
 
@@ -1853,72 +1850,6 @@ fn highlighted(text: &str, filter: &str, tokens: &Palette) -> AnyElement {
     };
     StyledText::new(text.to_owned())
         .with_highlights(ranges.into_iter().map(|r| (r, style)))
-        .into_any_element()
-}
-
-fn queries_section(tab: &Tab, cx: &App) -> Div {
-    let run = &tab.run;
-    if run.queries.is_empty() {
-        return empty("No queries.", cx);
-    }
-    let mut list = div().v_flex().gap_1();
-    for (index, query) in run.queries.iter().enumerate() {
-        list = list.child(query_row(index, query, cx));
-    }
-    list
-}
-
-fn query_row(index: usize, query: &Query, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let sql = query.raw_sql.clone().unwrap_or_else(|| query.sql.clone());
-    let bindings = if query.raw_sql.is_none() && !query.bindings.is_empty() {
-        Some(
-            query
-                .bindings
-                .iter()
-                .map(plain::value)
-                .collect::<Vec<_>>()
-                .join(", "),
-        )
-    } else {
-        None
-    };
-    let meta = [
-        Some(format_ms(query.time_ms)),
-        query.line.map(|l| format!("line {l}")),
-        query.connection.clone(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
-    div()
-        .id(query_id(index))
-        .test_support()
-        .aria_label(sql.clone())
-        .v_flex()
-        .p_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .font_family(mono(cx))
-                .text_size(code_size(cx))
-                .child(sql),
-        )
-        .children(bindings.map(|b| {
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(format!("bindings: {b}"))
-        }))
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(meta),
-        )
         .into_any_element()
 }
 
