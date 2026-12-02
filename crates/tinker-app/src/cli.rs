@@ -146,5 +146,12 @@ mod tests {
         assert_eq!(json["driver"], "laravel");
         assert_eq!(json["framework"]["name"], "Laravel");
         assert!(json["queries"].as_u64().unwrap() >= 1);
+
+        let code = "<?php\ndump(App\\Models\\User::first());\nApp\\Models\\User::all()";
+        let json = smoke(code, Some(&fixture), None).to_json().to_string();
+        assert!(json.contains("user1@example.test"), "{json}");
+        for secret in ["password", "remember_token", "$2y$"] {
+            assert!(!json.contains(secret), "{secret} in {json}");
+        }
     }
 }

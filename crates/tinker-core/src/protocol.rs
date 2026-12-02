@@ -493,6 +493,39 @@ pub struct Table {
 }
 
 impl Node {
+    /// A copy with every model's `$hidden` values and every table's hidden column list removed,
+    /// for anything that leaves the UI (smoke output, saved runs).
+    pub fn without_hidden(&self) -> Node {
+        let mut node = self.clone();
+        node.strip_hidden();
+        node
+    }
+
+    fn strip_hidden(&mut self) {
+        let strip_items = |items: &mut [Item]| items.iter_mut().for_each(|i| i.v.strip_hidden());
+        match self {
+            Node::Array(items) | Node::Collection { items, .. } => {
+                strip_items(&mut items.items);
+                if let Some(table) = &mut items.table {
+                    table.hidden.clear();
+                }
+            }
+            Node::Model {
+                attributes,
+                relations,
+                hidden,
+                ..
+            } => {
+                hidden.clear();
+                strip_items(attributes);
+                strip_items(relations);
+            }
+            Node::Object { props, .. } => props.iter_mut().for_each(|p| p.v.strip_hidden()),
+            Node::Enum { value: Some(v), .. } => v.strip_hidden(),
+            _ => {}
+        }
+    }
+
     pub fn items(&self) -> Option<&Items> {
         match self {
             Node::Array(items) | Node::Collection { items, .. } => Some(items),
@@ -564,6 +597,46 @@ mod tests {
             parse_line(&format!("{MARKER}{{nope")),
             Line::Invalid { .. }
         ));
+    }
+
+    #[test]
+    fn without_hidden_drops_hidden_values_at_any_depth() {
+        let secret = Node::String {
+            v: "s3cret".into(),
+            len: 6,
+            truncated: false,
+        };
+        let model = Node::Model {
+            class: "User".into(),
+            id: 1,
+            exists: true,
+            attributes: vec![],
+            relations: vec![],
+            hidden: vec![Item {
+                k: Key::Str("password".into()),
+                v: secret,
+            }],
+            truncated: false,
+        };
+        let list = Node::Array(Items {
+            count: 1,
+            list: true,
+            items: vec![Item {
+                k: Key::Int(0),
+                v: model,
+            }],
+            truncated: false,
+            table: Some(Table {
+                columns: vec![],
+                hidden: vec!["password".into()],
+            }),
+        });
+        let json = serde_json::to_string(&list.without_hidden()).unwrap();
+        assert!(
+            !json.contains("s3cret") && !json.contains("password"),
+            "{json}"
+        );
+        assert!(serde_json::to_string(&list).unwrap().contains("s3cret"));
     }
 
     #[test]

@@ -197,7 +197,7 @@ impl RunState {
         }
     }
 
-    /// The `--smoke` summary.
+    /// The `--smoke` summary. Hidden model attributes are left out.
     pub fn to_json(&self) -> Value {
         let timings = self.summary.as_ref().map(|s| &s.timings);
         let ms = |d: Option<Duration>| d.map(|d| round(d.as_secs_f64() * 1000.0));
@@ -218,12 +218,12 @@ impl RunState {
         });
         json!({
             "outcome": self.outcome().map_or("none", Outcome::as_str),
-            "result": self.result(),
+            "result": self.result().map(Node::without_hidden),
             "result_text": self.result().map(plain::result),
             "dumps": self.cards.iter().filter(|c| c.kind == CardKind::Dump).map(|c| json!({
                 "line": c.line,
                 "label": c.label,
-                "value": c.value,
+                "value": c.value.without_hidden(),
             })).collect::<Vec<_>>(),
             "queries": self.queries.len(),
             "query_ms": round(self.query_time_ms()),
