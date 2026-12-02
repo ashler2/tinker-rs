@@ -364,6 +364,11 @@ fn imports(text: &str) -> HashMap<String, String> {
     out
 }
 
+/// `name` as written in `text`, with its `use` import applied.
+pub fn class_name(text: &str, name: &str) -> String {
+    import(name, &imports(text))
+}
+
 fn import(name: &str, imports: &HashMap<String, String>) -> String {
     if name.contains('\\') {
         return name.trim_start_matches('\\').to_owned();

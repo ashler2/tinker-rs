@@ -1,3 +1,4 @@
+use crate::completion::hover::PhpHoverProvider;
 use crate::completion::provider::{PhpCompletionProvider, SharedIndex, SharedSession};
 use crate::completion::{Index, sources};
 use crate::run_state::RunState;
@@ -144,6 +145,10 @@ impl Tab {
                 .default_value(code.to_owned());
             let lsp = editor.lsp_mut();
             lsp.completion_provider = Some(Rc::new(PhpCompletionProvider {
+                index: completions.clone(),
+                session: completion_session.clone(),
+            }));
+            lsp.hover_provider = Some(Rc::new(PhpHoverProvider {
                 index: completions.clone(),
                 session: completion_session.clone(),
             }));

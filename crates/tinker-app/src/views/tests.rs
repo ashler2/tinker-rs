@@ -1073,3 +1073,87 @@ fn tab_and_enter_accept_members(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(h.code(cx), "$u = User::first();\n$u->email");
 }
+
+/// Sets `code`, puts the caret at `line`/`column`, asks for hover and waits for its markdown.
+fn hover_at(h: &Harness, cx: &mut TestAppContext, code: &str, line: u32, column: u32) -> String {
+    h.set_code(cx, code);
+    let editor = h.tab(cx).read_with(cx, |tab, _| tab.editor.clone());
+    h.with_window(cx, |window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_cursor_position(
+                gpui_kit::component::input::Position::new(line, column),
+                window,
+                cx,
+            );
+            editor.show_hover(window, cx);
+        })
+    });
+    let mut text = None;
+    h.wait_until(cx, |cx| {
+        text = editor.read_with(cx, |editor, _| {
+            editor
+                .hover_popover()
+                .map(|popover| match &popover.hover.contents {
+                    lsp_types::HoverContents::Markup(markup) => markup.value.clone(),
+                    other => panic!("{other:?}"),
+                })
+        });
+        text.is_some()
+    });
+    text.unwrap()
+}
+
+#[gpui_kit::test]
+fn hovering_a_built_in_function_shows_its_signature(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    let text = hover_at(&h, cx, "array_map(null, [1]);", 0, 3);
+    assert!(
+        text.starts_with("```php\nfunction array_map(?callable $callback, array $array"),
+        "{text}"
+    );
+}
+
+#[gpui_kit::test]
+fn hovering_a_model_method_shows_its_signature(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let text = hover_at(&h, cx, "User::find(1);", 0, 8);
+    assert!(text.contains("::find("), "{text}");
+    let text = hover_at(&h, cx, "$u = User::first();\n$u->email;", 1, 6);
+    assert!(text.contains("->email: varchar"), "{text}");
+    let text = hover_at(&h, cx, "DB::table('users');", 0, 6);
+    assert!(text.contains("::table("), "{text}");
+    let text = hover_at(&h, cx, "User::find(1);", 0, 2);
+    assert!(text.contains("class App\\Models\\User"), "{text}");
+    let text = hover_at(&h, cx, "collect([]);", 0, 2);
+    assert!(text.starts_with("```php\nfunction collect("), "{text}");
+    assert!(text.ends_with("_Laravel helper_"), "{text}");
+    assert!(text.contains("collection"), "{text}");
+}
+
+#[gpui_kit::test]
+fn hovering_a_documented_method_shows_its_docblock(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("vendor")).unwrap();
+    std::fs::write(
+        dir.path().join("vendor/autoload.php"),
+        "<?php require __DIR__.'/../Box.php';",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Box.php"),
+        "<?php\n/** A box. */\nclass Box {\n  /**\n   * Adds one item.\n   *\n   * Then counts.\n   */\n  public function add(int $n = 1): static { return $this; }\n}",
+    )
+    .unwrap();
+    let Some(h) = open_on(cx, TargetSpec::local(canonical_project(dir.path()))) else {
+        return;
+    };
+    wait_for_index(&h, cx);
+    let text = hover_at(&h, cx, "$b = new Box;\n$b->add();", 1, 5);
+    assert_eq!(
+        text,
+        "```php\nBox->add(int $n = 1): static\n```\n\nAdds one item.\n\nThen counts."
+    );
+    let text = hover_at(&h, cx, "$b = new Box;", 0, 10);
+    assert_eq!(text, "```php\nclass Box\n```\n\nA box.");
+}

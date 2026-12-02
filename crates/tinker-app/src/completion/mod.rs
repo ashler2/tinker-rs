@@ -2,6 +2,7 @@
 //! The editor glue is in [`provider`].
 
 pub mod context;
+pub mod hover;
 pub mod infer;
 pub mod provider;
 pub mod sources;
