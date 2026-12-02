@@ -1,6 +1,6 @@
 <?php
 
-// Entry point: config -> boot driver -> `ready` -> one `run` -> events -> `done`.
+// Entry point: config -> boot driver -> `ready` -> one `run` -> events -> `done`, or introspection requests.
 
 namespace TinkerRs;
 
@@ -61,6 +61,12 @@ final class Runner
         self::$phase = 'ready';
 
         $run = Io::read();
+        if (($run['type'] ?? null) === 'introspect') {
+            self::$phase = 'introspect';
+            Introspect::loop($run);
+            self::$phase = 'done';
+            exit(0);
+        }
         if ($run === null || ($run['type'] ?? null) !== 'run') {
             self::$phase = 'done';
             exit(0);
@@ -123,6 +129,11 @@ final class Runner
     {
         if (self::$phase === 'done' || self::$phase === 'ready') {
             return;
+        }
+        if (self::$phase === 'introspect') {
+            $error = error_get_last();
+            Introspect::fatal($error === null ? 'PHP exited' : $error['message']);
+            exit;
         }
         ini_set('memory_limit', '-1');
         $duration = self::elapsed();

@@ -9,13 +9,14 @@ use std::sync::OnceLock;
 pub const LOADER: &str = include_str!("../../../php/loader.txt").trim_ascii_end();
 
 /// Runner sources in load order; each starts with `<?php` (stripped when joined).
-const SOURCES: [&str; 7] = [
+const SOURCES: [&str; 8] = [
     include_str!("../../../php/protocol.php"),
     include_str!("../../../php/code.php"),
     include_str!("../../../php/serializer.php"),
     include_str!("../../../php/capture.php"),
     include_str!("../../../php/drivers.php"),
     include_str!("../../../php/aliases.php"),
+    include_str!("../../../php/introspect.php"),
     include_str!("../../../php/runner.php"),
 ];
 

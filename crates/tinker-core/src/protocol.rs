@@ -45,7 +45,69 @@ pub fn parse_line(line: &str) -> Line {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Config(Config),
-    Run { code: String },
+    Run {
+        code: String,
+    },
+    /// Sent instead of `run`: the process stays in introspection mode and answers each one.
+    Introspect(Introspect),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Introspect {
+    pub id: u64,
+    pub op: IntrospectOp,
+    pub class: String,
+    #[serde(rename = "static", default)]
+    pub is_static: bool,
+    /// For a `members` request on an Eloquent builder: the model whose scopes to add.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntrospectOp {
+    /// Methods, properties and constants (plus columns, relations and scopes for models).
+    Members,
+    /// A short class name to its fully qualified name.
+    Resolve,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IntrospectResult {
+    pub id: u64,
+    /// Resolved class name (`null` when `resolve` finds nothing).
+    #[serde(default)]
+    pub class: Option<String>,
+    #[serde(default)]
+    pub items: Vec<Member>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Member {
+    pub name: String,
+    pub kind: MemberKind,
+    /// Signature, column type or relation class.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// First paragraph of the docblock.
+    #[serde(default)]
+    pub doc: Option<String>,
+    #[serde(rename = "static", default)]
+    pub is_static: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberKind {
+    Method,
+    Property,
+    Constant,
+    Column,
+    Relation,
+    Scope,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -109,6 +171,7 @@ pub enum Event {
     },
     Error(ErrorEvent),
     Done(Done),
+    IntrospectResult(IntrospectResult),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

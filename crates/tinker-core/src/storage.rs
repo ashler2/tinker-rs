@@ -49,6 +49,8 @@ pub struct Settings {
     pub auto_run: bool,
     /// Suggest completions while typing (Ctrl+Space works either way).
     pub autocomplete: bool,
+    /// Ask a long-lived PHP process about classes for `->` and `::` completions.
+    pub introspection: bool,
     pub run_timeout_secs: u64,
     /// Rows shown for a top-level list result (applies to newly opened tabs).
     pub max_rows: u32,
@@ -75,6 +77,7 @@ impl Default for Settings {
             font_size: 14.0,
             auto_run: false,
             autocomplete: true,
+            introspection: true,
             run_timeout_secs: 30,
             max_rows: crate::protocol::DEFAULT_MAX_ROWS,
             shortcuts,

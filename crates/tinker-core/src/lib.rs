@@ -3,6 +3,7 @@
 //! Start at [`runtime::Runtime`]; see `README.md` in this crate.
 
 pub mod detect;
+pub mod introspect;
 pub mod php;
 pub mod protocol;
 pub mod runtime;

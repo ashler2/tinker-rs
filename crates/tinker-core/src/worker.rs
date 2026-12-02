@@ -158,7 +158,7 @@ pub enum RunEnd {
 /// stdin, which makes the runner exit quietly.
 pub struct Worker {
     child: Arc<Mutex<Child>>,
-    /// Sends the `run` frame to the stdin thread; dropping it closes stdin.
+    /// Sends frames after the config to the stdin thread; dropping it closes stdin.
     run_tx: Option<Sender<Vec<u8>>>,
     lines: Receiver<Line>,
     stderr: Option<JoinHandle<()>>,
@@ -192,8 +192,10 @@ impl Worker {
             if stdin.write_all(&first).and_then(|_| stdin.flush()).is_err() {
                 return;
             }
-            if let Ok(frame) = run_rx.recv() {
-                let _ = stdin.write_all(&frame).and_then(|_| stdin.flush());
+            while let Ok(frame) = run_rx.recv() {
+                if stdin.write_all(&frame).and_then(|_| stdin.flush()).is_err() {
+                    break;
+                }
             }
             // Dropping stdin here closes it: after the run, or when the worker is discarded.
         });
@@ -285,6 +287,13 @@ impl Worker {
         result
     }
 
+    /// Sends one more frame after `ready` (introspection requests). False once stdin is closed.
+    pub(crate) fn send(&self, request: &Request) -> bool {
+        self.run_tx
+            .as_ref()
+            .is_some_and(|tx| tx.send(protocol::frame(&encode(request))).is_ok())
+    }
+
     /// Sends `code`, passes each stdout line to `on_line`, and returns how it ended plus stderr.
     ///
     /// Returns on `done` without waiting for PHP's shutdown (often 15-20 ms); stderr is then
@@ -351,7 +360,7 @@ impl Worker {
     }
 
     /// Next stdout line; `Ok(None)` once stdout closes, `Err` (after killing) at the deadline.
-    fn next_line(&mut self, deadline: Instant) -> Result<Option<Line>, ()> {
+    pub(crate) fn next_line(&mut self, deadline: Instant) -> Result<Option<Line>, ()> {
         let left = deadline.saturating_duration_since(Instant::now());
         match self.lines.recv_timeout(left) {
             Ok(line) => Ok(Some(line)),

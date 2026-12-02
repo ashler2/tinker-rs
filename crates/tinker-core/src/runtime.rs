@@ -17,6 +17,7 @@
 //! ```
 
 use crate::detect::{DetectError, PhpDetector, PhpPrefs, PhpSource};
+use crate::introspect::Introspector;
 use crate::protocol::{Config, DoneStatus, ErrorEvent, Event, Limits, Line, Ready};
 use crate::storage::{HistoryEntry, Storage, now_ms};
 use crate::transport::{Connection, InvalidConnection, Launch, Transport};
@@ -41,6 +42,8 @@ pub struct RuntimeOptions {
     pub prewarm: bool,
     /// Watch local projects and discard the warm worker on change.
     pub watch: bool,
+    /// Limit for one introspection reply (completions), after the process has booted.
+    pub introspect_timeout: Duration,
     pub limits: Limits,
 }
 
@@ -51,6 +54,7 @@ impl Default for RuntimeOptions {
             debounce: Duration::from_millis(250),
             prewarm: true,
             watch: true,
+            introspect_timeout: Duration::from_secs(2),
             limits: Limits::default(),
         }
     }
@@ -451,19 +455,24 @@ impl Runtime {
             match pools.get(&key).and_then(Weak::upgrade) {
                 Some(pool) => pool,
                 None => {
-                    let pool = Arc::new(Pool {
-                        launch: LaunchSpec {
-                            transport,
-                            php,
-                            php_args,
+                    let launch = LaunchSpec {
+                        transport,
+                        php,
+                        php_args,
+                        project: project.clone(),
+                        config: Config {
                             project: project.clone(),
-                            config: Config {
-                                project: project.clone(),
-                                driver: None,
-                                limits,
-                            },
-                            boot_timeout: inner.options.boot_timeout,
+                            driver: None,
+                            limits,
                         },
+                        boot_timeout: inner.options.boot_timeout,
+                    };
+                    let pool = Arc::new(Pool {
+                        introspector: Introspector::new(
+                            launch.clone(),
+                            inner.options.introspect_timeout,
+                        ),
+                        launch,
                         prewarm: inner.options.prewarm,
                         state: Mutex::new(PoolState {
                             slot: Slot::Empty,
@@ -489,6 +498,7 @@ impl Runtime {
             info,
             timeout: Duration::from_secs(settings.run_timeout_secs.max(1)),
             storage: inner.storage.clone(),
+            introspection: settings.introspection,
         })
     }
 }
@@ -521,9 +531,16 @@ pub struct Session {
     info: SessionInfo,
     timeout: Duration,
     storage: Storage,
+    introspection: bool,
 }
 
 impl Session {
+    /// This target's introspection process (shared by sessions on the same target); `None` when
+    /// the `introspection` setting is off.
+    pub fn introspector(&self) -> Option<&Introspector> {
+        self.introspection.then_some(&self.pool.introspector)
+    }
+
     pub fn info(&self) -> &SessionInfo {
         &self.info
     }
@@ -625,7 +642,7 @@ impl Session {
 
 /// Everything needed to start a worker for one target.
 #[derive(Debug, Clone)]
-struct LaunchSpec {
+pub(crate) struct LaunchSpec {
     transport: Arc<dyn Transport>,
     php: String,
     php_args: Vec<String>,
@@ -634,15 +651,15 @@ struct LaunchSpec {
     boot_timeout: Duration,
 }
 
-struct Booted {
-    worker: Worker,
+pub(crate) struct Booted {
+    pub(crate) worker: Worker,
     ready: Ready,
     spawn_to_ready: Duration,
 }
 
 impl LaunchSpec {
     /// Spawns and waits for `ready`. `cancel` gets the process killer as soon as it exists.
-    fn boot(
+    pub(crate) fn boot(
         &self,
         spawned: &AtomicU64,
         cancel: Option<&CancelHandle>,
@@ -683,6 +700,7 @@ struct PoolState {
 /// One warm worker per target key.
 struct Pool {
     launch: LaunchSpec,
+    introspector: Introspector,
     prewarm: bool,
     state: Mutex<PoolState>,
     changed: Condvar,
@@ -779,13 +797,15 @@ impl Pool {
             move || {
                 if let Some(pool) = on_change.upgrade() {
                     pool.discard();
+                    pool.introspector.restart();
                 }
             },
             move || {
-                if let Some(pool) = on_settled.upgrade()
-                    && pool.prewarm
-                {
-                    pool.prewarm();
+                if let Some(pool) = on_settled.upgrade() {
+                    if pool.prewarm {
+                        pool.prewarm();
+                    }
+                    pool.introspector.resume();
                 }
             },
         );
