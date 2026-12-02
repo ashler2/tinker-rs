@@ -21,3 +21,21 @@ open = "5"
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
+
+[package.metadata.packager]
+product-name = "tinker-rs"
+identifier = "dev.tinker-rs.app"
+description = "Run PHP and Laravel code against your projects."
+category = "DeveloperTool"
+before-packaging-command = "cargo build --release -p tinker-app"
+out-dir = "../../target/packages"
+binaries-dir = "../../target/release"
+binaries = [{ path = "tinker-rs", main = true }]
+icons = ["../../assets/icons/icon.icns", "../../assets/icons/icon.ico", "../../assets/icons/icon.png"]
+formats = ["app", "dmg", "nsis", "wix", "deb", "appimage"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+
+[package.metadata.packager.deb]
+depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libfontconfig1", "libvulkan1"]
