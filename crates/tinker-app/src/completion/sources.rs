@@ -209,11 +209,36 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Function names and signatures declared in a Laravel `helpers.php`.
-pub fn helper_functions(source: &str) -> Vec<(String, String)> {
+/// A function declared in a Laravel `helpers.php`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Helper {
+    pub name: String,
+    /// `name(params): type`.
+    pub signature: String,
+    /// First paragraph of its docblock.
+    pub doc: Option<String>,
+}
+
+/// The functions declared in a Laravel `helpers.php`.
+pub fn helper_functions(source: &str) -> Vec<Helper> {
     let mut out = Vec::new();
+    let mut doc: Option<Vec<&str>> = None;
+    let mut in_doc = false;
     for line in source.lines() {
-        let Some(rest) = line.trim_start().strip_prefix("function ") else {
+        let trimmed = line.trim();
+        if trimmed.starts_with("/**") {
+            in_doc = true;
+            doc = Some(Vec::new());
+        }
+        if in_doc {
+            doc.get_or_insert_default().push(trimmed);
+            in_doc = !trimmed.ends_with("*/");
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("function ") else {
+            if !trimmed.is_empty() {
+                doc = None;
+            }
             continue;
         };
         let name: String = rest
@@ -221,13 +246,34 @@ pub fn helper_functions(source: &str) -> Vec<(String, String)> {
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
         if !name.is_empty() && rest[name.len()..].starts_with('(') {
-            out.push((
+            out.push(Helper {
                 name,
-                rest.trim_end().trim_end_matches('{').trim_end().to_owned(),
-            ));
+                signature: rest.trim_end_matches('{').trim_end().to_owned(),
+                doc: doc.take().and_then(|lines| docblock_summary(&lines)),
+            });
         }
     }
     out
+}
+
+/// The first paragraph of a docblock's lines, before any tag.
+fn docblock_summary(lines: &[&str]) -> Option<String> {
+    let mut summary: Vec<&str> = Vec::new();
+    for line in lines {
+        let text = line
+            .trim_start_matches("/**")
+            .trim_end_matches("*/")
+            .trim()
+            .trim_start_matches('*')
+            .trim();
+        if text.starts_with('@') || (text.is_empty() && !summary.is_empty()) {
+            break;
+        }
+        if !text.is_empty() {
+            summary.push(text);
+        }
+    }
+    (!summary.is_empty()).then(|| summary.join(" "))
 }
 
 /// `'Alias' => Some\Class::class` pairs in PHP source, resolving short names through its `use`
@@ -276,11 +322,11 @@ pub fn laravel(project: &Path) -> Vec<Item> {
     dirs.sort();
     for dir in dirs {
         if let Ok(source) = std::fs::read_to_string(dir.join("helpers.php")) {
-            for (name, signature) in helper_functions(&source) {
-                items.push(
-                    Item::new(Kind::Function, name, priority::FUNCTION)
-                        .detail(format!("{signature} · Laravel")),
-                );
+            for helper in helper_functions(&source) {
+                let mut item = Item::new(Kind::Function, helper.name, priority::FUNCTION)
+                    .detail(format!("{} · Laravel", helper.signature));
+                item.doc = helper.doc;
+                items.push(item);
             }
         }
     }
@@ -509,13 +555,25 @@ return array(
 
     #[test]
     fn extracts_helpers_and_aliases() {
-        let helpers = "if (! function_exists('collect')) {\n    function collect($value = []): Collection\n    {\n";
+        let helpers = "if (! function_exists('collect')) {\n    /**\n     * Create a collection\n     * from the value.\n     *\n     * More.\n     * @param  mixed  $value\n     */\n    function collect($value = []): Collection\n    {\n    }\n}\nif (! function_exists('e')) {\n    function e($value)\n";
         assert_eq!(
             helper_functions(helpers),
-            [(
-                "collect".to_owned(),
-                "collect($value = []): Collection".to_owned()
-            )]
+            [
+                Helper {
+                    name: "collect".into(),
+                    signature: "collect($value = []): Collection".into(),
+                    doc: Some("Create a collection from the value.".into()),
+                },
+                Helper {
+                    name: "e".into(),
+                    signature: "e($value)".into(),
+                    doc: None,
+                },
+            ]
+        );
+        assert_eq!(
+            docblock_summary(&["/** One line. */"]).as_deref(),
+            Some("One line.")
         );
         let facade = "<?php\nnamespace Illuminate\\Support\\Facades;\nuse Illuminate\\Support\\Str;\n\
             return [\n    'Str' => Str::class,\n    'DB' => DB::class,\n    'Mine' => \\App\\Mine::class,\n];";
