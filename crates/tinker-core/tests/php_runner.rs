@@ -94,6 +94,62 @@ fn statements_without_a_value_return_null() {
 }
 
 #[test]
+fn throw_without_semicolon_is_a_run_error() {
+    let Some(out) = plain("throw new RuntimeException('boom')") else {
+        return;
+    };
+    let e = &out.error().expect("error event").exception;
+    assert_eq!(
+        (e.class.as_str(), e.message.as_str()),
+        ("RuntimeException", "boom")
+    );
+    assert_eq!(e.editor_line, Some(1));
+}
+
+#[test]
+fn final_statements_without_semicolon_run() {
+    let cases: [(&str, &str, Node); 6] = [
+        ("echo 1", "1", Node::Null),
+        ("$x = 1;\nunset($x)", "", Node::Null),
+        ("$x = 1", "", int(1)),
+        ("return 2", "", int(2)),
+        (
+            "$s = <<<EOT\nhi\nEOT",
+            "",
+            Node::String {
+                v: "hi".into(),
+                len: 2,
+                truncated: false,
+            },
+        ),
+        ("echo 3 // done", "3", Node::Null),
+    ];
+    for (code, output, result) in cases {
+        let Some(out) = plain(code) else {
+            return;
+        };
+        assert!(out.error().is_none(), "{code}: {out:?}");
+        assert_eq!(out.output(), output, "{code}");
+        assert_eq!(out.result(), Some(&result), "{code}");
+    }
+}
+
+#[test]
+fn final_blocks_are_left_alone() {
+    for code in [
+        "if (true) { $a = 1; }",
+        "while (false) {}\n// end",
+        "class Box {}",
+    ] {
+        let Some(out) = plain(code) else {
+            return;
+        };
+        assert!(out.error().is_none(), "{code}: {out:?}");
+        assert_eq!(out.result(), Some(&Node::Null), "{code}");
+    }
+}
+
+#[test]
 fn use_statements_work() {
     let Some(out) = plain("use ArrayObject as Bag;\n\nnew Bag([1])") else {
         return;

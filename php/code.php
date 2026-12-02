@@ -34,19 +34,23 @@ final class Code
         }
     }
 
-    /** Puts `return` before the last top-level expression statement (and a `;` after it if missing). */
+    /** Puts `return` before the last top-level expression statement, and a `;` after any last statement missing one. */
     public static function returnLastExpression(string $code): string
     {
         $tokens = self::significantTokens($code);
         $statement = self::lastStatement($tokens);
-        if ($statement === null || ! self::isExpression($tokens, $statement[0])) {
+        if ($statement === null) {
             return $code;
         }
         [$start, $end, $terminated] = $statement;
+        $expression = self::isExpression($tokens, $start);
 
-        if (! $terminated) {
+        if (! $terminated && ($expression || $tokens[$end][1] !== '}')) {
             $after = $tokens[$end][2] + strlen($tokens[$end][1]);
             $code = substr($code, 0, $after).';'.substr($code, $after);
+        }
+        if (! $expression) {
+            return $code;
         }
         $at = $tokens[$start][2];
 

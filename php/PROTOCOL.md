@@ -65,7 +65,7 @@ A boot failure sends `error` with `phase: "boot"` and exits without `ready`.
 
 ## Code preparation
 
-Leading `<?php` is removed and the last top-level statement gets `return` (and a `;` if missing) when it is an expression. Declarations, control flow, `echo`, `return`, `throw`, `use` etc. are left alone. If the rewrite doesn't parse, the code runs unchanged. Line numbers never shift.
+Leading `<?php` is removed and the last top-level statement gets `return` when it is an expression. Declarations, control flow, `echo`, `return`, `throw`, `use` etc. don't get `return`. Any last statement not ending in `;` or `}` gets a `;`. If the rewrite doesn't parse, the code runs unchanged. Line numbers never shift.
 
 ## Node (serialised value)
 
