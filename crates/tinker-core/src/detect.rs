@@ -73,7 +73,8 @@ impl std::error::Error for DetectError {}
 #[derive(Debug)]
 pub struct PhpDetector {
     herd_bin: Option<PathBuf>,
-    search_path: Option<OsString>,
+    /// `None` = [`crate::path_env::search_path`].
+    search_path: Option<Option<OsString>>,
     probes: Mutex<HashMap<PathBuf, Result<PhpInfo, String>>>,
     herd_sites: Mutex<HashMap<PathBuf, Option<PathBuf>>>,
 }
@@ -85,21 +86,24 @@ impl Default for PhpDetector {
 }
 
 impl PhpDetector {
-    /// Uses the real environment: Herd's bin dir on macOS and `$PATH`.
+    /// Uses the real environment: Herd's bin dir on macOS and the merged login-shell `PATH`.
     pub fn new() -> Self {
         let herd_bin = if cfg!(target_os = "macos") {
             dirs::home_dir().map(|home| home.join("Library/Application Support/Herd/bin"))
         } else {
             None
         };
-        Self::with_env(herd_bin, std::env::var_os("PATH"))
+        Self {
+            search_path: None,
+            ..Self::with_env(herd_bin, None)
+        }
     }
 
     /// Custom Herd bin dir and search path (tests).
     pub fn with_env(herd_bin: Option<PathBuf>, search_path: Option<OsString>) -> Self {
         Self {
             herd_bin,
-            search_path,
+            search_path: Some(search_path),
             probes: Mutex::default(),
             herd_sites: Mutex::default(),
         }
@@ -175,8 +179,11 @@ impl PhpDetector {
     }
 
     fn which(&self, name: &str) -> Option<PathBuf> {
+        let Some(search_path) = &self.search_path else {
+            return crate::path_env::which(name);
+        };
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-        which::which_in(name, self.search_path.as_ref(), cwd).ok()
+        which::which_in(name, search_path.as_ref(), cwd).ok()
     }
 
     /// `herd which-php <dir>` when `dir` is inside a Herd-parked folder. Cached per dir.

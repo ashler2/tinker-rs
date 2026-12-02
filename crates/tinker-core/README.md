@@ -30,6 +30,7 @@ for event in run.events().iter() {                           // or session.run_w
 |---|---|
 | `runtime` | `Runtime`, `Session`, `RunHandle`, `RunEvent`, `Outcome`, `Timings`, warm pool |
 | `transport` | `Transport` trait; `Local`, `Docker`, `Ssh`; saved `Connection`s |
+| `path_env` | search `PATH` for finding and starting programs: current + login shell + well-known dirs |
 | `detect` | `PhpDetector`: settings, Herd (incl. `herd which-php`), `PATH`; version + OPcache probe |
 | `storage` | `Storage`: settings, connections, recent projects, per-project settings, history, snippets |
 | `snippets` | snippet file parsing (`@label`, `@description`) |

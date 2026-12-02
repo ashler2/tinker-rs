@@ -3,6 +3,7 @@
 //! Every transport builds a [`Command`] that starts `php -r <loader>` on the target with stdin and
 //! stdout connected to us, so the same protocol works everywhere and nothing is copied over.
 
+use crate::path_env;
 use crate::php::LOADER;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -38,7 +39,7 @@ pub struct Local;
 
 impl Transport for Local {
     fn command(&self, launch: &Launch<'_>) -> Command {
-        let mut command = Command::new(launch.php);
+        let mut command = path_env::command(launch.php);
         command.args(launch.php_args).args(["-r", LOADER]);
         if let Some(project) = launch.project.filter(|p| std::path::Path::new(p).is_dir()) {
             command.current_dir(project);
@@ -69,7 +70,7 @@ pub struct Docker {
 
 impl Transport for Docker {
     fn command(&self, launch: &Launch<'_>) -> Command {
-        let mut command = Command::new(&self.program);
+        let mut command = path_env::command(&self.program);
         command.args(["exec", "-i"]);
         if let Some(user) = &self.user {
             command.args(["-u", user]);
@@ -116,7 +117,7 @@ impl Ssh {
 
 impl Transport for Ssh {
     fn command(&self, launch: &Launch<'_>) -> Command {
-        let mut command = Command::new(&self.program);
+        let mut command = path_env::command(&self.program);
         command.arg("-T");
         if self.batch_mode {
             command.args(["-o", "BatchMode=yes"]);

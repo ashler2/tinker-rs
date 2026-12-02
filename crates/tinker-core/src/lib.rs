@@ -4,6 +4,7 @@
 
 pub mod detect;
 pub mod introspect;
+pub mod path_env;
 pub mod php;
 pub mod protocol;
 pub mod runtime;

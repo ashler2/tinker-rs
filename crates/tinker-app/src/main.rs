@@ -17,6 +17,7 @@ use std::time::Instant;
 
 fn main() {
     let started = Instant::now();
+    tinker_core::path_env::prepare();
     let cli = cli::Cli::parse();
 
     match cli.smoke {
