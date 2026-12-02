@@ -223,3 +223,54 @@ fn slash_filters_and_escape_clears(cx: &mut TestAppContext) {
     h.press(cx, "[");
     assert_eq!(h.tab(cx).read_with(cx, |tab, _| tab.key_card()), Some(0));
 }
+
+#[gpui_kit::test]
+fn expanding_a_card_hides_the_others_and_escape_comes_back(cx: &mut TestAppContext) {
+    use crate::views::result::{BACK_CHIP_ID, card_element_id};
+    let Some(h) = open(cx) else { return };
+    h.run(
+        cx,
+        "<?php\ndump('first');\n[['id' => 1, 'n' => 'a'], ['id' => 2, 'n' => 'b']]",
+    );
+    let tab = h.tab(cx);
+    h.with_window(cx, |window, cx| {
+        let filter = tab.read(cx).view.tables[&1].filter.clone();
+        let focus = filter.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        window.input("b", cx);
+    });
+    assert_eq!(h.label(cx, table_id(1)), "1 of 2");
+
+    h.click(cx, card_element_id("expand", 1));
+    assert!(h.present(cx, BACK_CHIP_ID));
+    assert!(h.present(cx, card_id(1)));
+    assert!(!h.present(cx, card_id(0)));
+
+    h.press(cx, "escape");
+    assert!(!h.present(cx, BACK_CHIP_ID));
+    assert!(h.present(cx, card_id(0)));
+    assert_eq!(h.label(cx, table_id(1)), "1 of 2");
+}
+
+#[gpui_kit::test]
+fn a_cut_short_list_says_so_and_counts_filter_matches(cx: &mut TestAppContext) {
+    use crate::views::result::truncated_note_id;
+    let Some(h) = open(cx) else { return };
+    h.run(
+        cx,
+        "<?php\narray_map(fn ($i) => ['id' => $i, 'g' => $i % 119 ? 'y' : 'x'], range(1, 12000))",
+    );
+    assert_eq!(
+        h.label(cx, truncated_note_id(0)),
+        "Returned 12,000 rows, showing the first 5,000. Raise the limit in Settings"
+    );
+    assert_eq!(h.label(cx, table_id(0)), "5,000 rows");
+    let tab = h.tab(cx);
+    h.with_window(cx, |window, cx| {
+        let filter = tab.read(cx).view.tables[&0].filter.clone();
+        let focus = filter.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        window.input("x", cx);
+    });
+    assert_eq!(h.label(cx, table_id(0)), "42 of 5,000");
+}
