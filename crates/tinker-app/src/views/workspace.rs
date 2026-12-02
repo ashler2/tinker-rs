@@ -129,6 +129,7 @@ pub struct Workspace {
     save_task: Option<Task<()>>,
     auto_run_task: Option<Task<()>>,
     _quit: Subscription,
+    _appearance: Subscription,
 }
 
 impl Workspace {
@@ -177,7 +178,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = runtime.storage().settings();
+        Theme::sync_system_appearance(Some(window), cx);
         Theme::global_mut(cx).mono_font_size = px(settings.font_size);
+        let appearance = cx.observe_window_appearance(window, |this, window, cx| {
+            Theme::sync_system_appearance(Some(window), cx);
+            Theme::global_mut(cx).mono_font_size = px(this.settings.font_size);
+        });
         let quit = cx.on_app_quit(|this, cx| {
             this.save_now(cx);
             async {}
@@ -202,6 +208,7 @@ impl Workspace {
             save_task: None,
             auto_run_task: None,
             _quit: quit,
+            _appearance: appearance,
         };
         let active = saved.active.min(saved.tabs.len().saturating_sub(1));
         for (index, saved_tab) in saved.tabs.iter().enumerate() {

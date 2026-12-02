@@ -103,6 +103,9 @@ pub struct Tab {
     pending: Option<String>,
     run_task: Option<Task<()>>,
     open_task: Option<Task<()>>,
+    ticker: Option<Task<()>>,
+    /// When Run was pressed, until the results have been painted (for `TINKER_RS_TIMING`).
+    run_pressed: Option<std::time::Instant>,
     _edits: Subscription,
 }
 
@@ -146,6 +149,8 @@ impl Tab {
             pending: None,
             run_task: None,
             open_task: None,
+            ticker: None,
+            run_pressed: None,
             _edits: edits,
         };
         if open {
@@ -278,6 +283,8 @@ impl Tab {
         self.ran_code = code.clone();
         self.baseline = code.clone();
         self.run = RunState::running();
+        self.run_pressed = Some(std::time::Instant::now());
+        self.start_ticker(cx);
         self.view.reset();
         self.set_diagnostics(cx);
         match &self.session {
@@ -290,6 +297,47 @@ impl Tab {
             SessionSlot::Failed(reason) => self.finish_without_php(reason.clone()),
         }
         cx.notify();
+    }
+
+    /// Re-renders while running so the elapsed time counts up. Off in unit tests, where a
+    /// repeating timer would keep `run_until_parked` from ever parking.
+    fn start_ticker(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        self.ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let running = this
+                    .update(cx, |tab, cx| {
+                        cx.notify();
+                        tab.run.is_running()
+                    })
+                    .unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn report_render_time(&mut self, window: &mut Window) {
+        if self.run.is_running() || !crate::app::timing_enabled() {
+            return;
+        }
+        let Some(pressed) = self.run_pressed.take() else {
+            return;
+        };
+        let total = self.run.summary.as_ref().map(|s| s.timings.total);
+        window.on_next_frame(move |_, _| {
+            eprintln!(
+                "[timing] run pressed -> results painted in {:?} (runtime {:?})",
+                pressed.elapsed(),
+                total.unwrap_or_default()
+            );
+        });
     }
 
     fn finish_without_php(&mut self, reason: String) {
@@ -564,6 +612,7 @@ pub const CLEAR_ID: &str = "clear";
 impl Render for Tab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_tables(window, cx);
+        self.report_render_time(window);
         self.apply_pending_scroll(cx);
         let running = self.run.is_running();
         let mut toolbar = div().h_flex().gap_2();

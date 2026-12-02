@@ -37,6 +37,12 @@ actions!(
     ]
 );
 
+/// `TINKER_RS_TIMING` is set: print startup and run timings to stderr.
+pub fn timing_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os(TIMING_ENV).is_some())
+}
+
 /// Shortcut label for a command in the keymap table, with the user's overrides.
 pub fn shortcut(name: &str, cx: &App) -> String {
     let overrides = cx
@@ -66,7 +72,7 @@ pub fn target(project: Option<&std::path::Path>) -> TargetSpec {
 }
 
 pub fn run(started: Instant, project: Option<std::path::PathBuf>) {
-    let timing = std::env::var_os(TIMING_ENV).is_some();
+    let timing = timing_enabled();
     let runtime = Runtime::new(storage());
 
     gpui_kit::application()

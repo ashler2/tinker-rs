@@ -1,6 +1,6 @@
 use crate::plain;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tinker_core::protocol::{
     Done, ErrorEvent, Event, Node, Phase, Query, Ready, StackFrame, Warning,
 };
@@ -58,12 +58,14 @@ pub struct RunState {
     pub done: Option<Done>,
     pub summary: Option<RunSummary>,
     pub invalid: Vec<String>,
+    pub started: Option<Instant>,
 }
 
 impl RunState {
     pub fn running() -> Self {
         Self {
             status: Status::Running,
+            started: Some(Instant::now()),
             ..Self::default()
         }
     }
@@ -81,6 +83,7 @@ impl RunState {
                 Status::Idle
             },
             ready: self.ready.take(),
+            started: self.started,
             ..Self::default()
         };
     }
@@ -164,8 +167,19 @@ impl RunState {
     pub fn status_text(&self) -> String {
         let Some(summary) = &self.summary else {
             return match self.status {
-                Status::Running if self.ready.is_some() => "Running…".into(),
-                Status::Running => "Starting PHP…".into(),
+                Status::Running => {
+                    let label = if self.ready.is_some() {
+                        "Running…"
+                    } else {
+                        "Starting PHP…"
+                    };
+                    match self.started.map(|s| s.elapsed()) {
+                        Some(elapsed) if elapsed >= Duration::from_millis(500) => {
+                            format!("{label} {:.1} s", elapsed.as_secs_f64())
+                        }
+                        _ => label.into(),
+                    }
+                }
                 _ => "Ready".into(),
             };
         };
@@ -365,6 +379,14 @@ mod tests {
         assert_eq!(state.result(), Some(&int(2)));
         assert_eq!(state.query_time_ms(), 1.25);
         assert_eq!(state.status_text(), "Done in 12 ms");
+    }
+
+    #[test]
+    fn running_status_counts_up_after_half_a_second() {
+        let mut state = RunState::running();
+        assert_eq!(state.status_text(), "Starting PHP…");
+        state.started = Instant::now().checked_sub(Duration::from_millis(2100));
+        assert_eq!(state.status_text(), "Starting PHP… 2.1 s");
     }
 
     #[test]

@@ -760,6 +760,17 @@ fn users_from_the_fixture_show_as_a_table(cx: &mut TestAppContext) {
         .tab(cx)
         .read_with(cx, |tab, _| tab.view.tables[&0].data.columns.clone());
     assert!(columns.iter().any(|c| c == "email"), "{columns:?}");
+
+    h.wait_for(cx, |tab| {
+        matches!(tab.warm, tinker_core::runtime::WarmState::Ready { .. })
+    });
+    let pressed = Instant::now();
+    h.with_window(cx, |window, cx| window.click(RUN_ID, cx));
+    h.wait_for(cx, |tab| tab.run.status == Status::Finished);
+    eprintln!(
+        "[timing] warm run pressed -> results rendered in {:?}",
+        pressed.elapsed()
+    );
 }
 
 #[gpui_kit::test]
