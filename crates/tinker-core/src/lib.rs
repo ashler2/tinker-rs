@@ -6,9 +6,11 @@
 pub mod detect;
 pub mod php;
 pub mod protocol;
+pub mod runtime;
 pub mod snippets;
 pub mod storage;
 pub mod transport;
+pub mod watch;
 pub mod worker;
 
 use serde::Serialize;
