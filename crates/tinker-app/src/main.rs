@@ -1,3 +1,9 @@
+mod app;
+mod state;
+mod views;
+
+use std::time::Instant;
+
 fn main() {
-    println!("{}", tinker_core::SAMPLE_CODE.len());
+    app::run(Instant::now());
 }
