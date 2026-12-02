@@ -90,6 +90,7 @@ pub struct SettingsForm {
     pub run_timeout: Entity<InputState>,
     pub auto_run: bool,
     pub autocomplete: bool,
+    pub introspection: bool,
     pub errors: Vec<String>,
 }
 
@@ -722,6 +723,7 @@ impl Workspace {
             run_timeout: field(input.run_timeout, "30"),
             auto_run: input.auto_run,
             autocomplete: input.autocomplete,
+            introspection: input.introspection,
             errors: Vec::new(),
         });
         let runtime = self.runtime.clone();
@@ -758,6 +760,7 @@ impl Workspace {
             run_timeout: read(&form.run_timeout),
             auto_run: form.auto_run,
             autocomplete: form.autocomplete,
+            introspection: form.introspection,
         };
         let storage = self.runtime.storage().clone();
         let project = form.project_php.as_ref().map(|(p, _)| p.clone());
@@ -796,6 +799,9 @@ impl Workspace {
         for tab in &self.tabs {
             tab.update(cx, |tab, cx| {
                 tab.timeout = Some(timeout);
+                if let Some(session) = tab.session() {
+                    session.set_introspection(change.settings.introspection);
+                }
                 if change.php_changed
                     && tab.spec.connection.is_local()
                     && !matches!(tab.session, SessionSlot::Closed)

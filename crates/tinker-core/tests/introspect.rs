@@ -365,7 +365,12 @@ fn the_setting_turns_introspection_off() {
             ..Settings::default()
         })
         .unwrap();
-    assert!(env.open(None).introspector().is_none());
+    let session = env.open(None);
+    assert!(session.introspector().is_none());
+    session.set_introspection(true);
+    assert!(session.introspector().is_some());
+    session.set_introspection(false);
+    assert!(session.introspector().is_none());
 }
 
 #[test]

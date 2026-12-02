@@ -498,7 +498,7 @@ impl Runtime {
             info,
             timeout: Duration::from_secs(settings.run_timeout_secs.max(1)),
             storage: inner.storage.clone(),
-            introspection: settings.introspection,
+            introspection: AtomicBool::new(settings.introspection),
         })
     }
 }
@@ -531,14 +531,23 @@ pub struct Session {
     info: SessionInfo,
     timeout: Duration,
     storage: Storage,
-    introspection: bool,
+    introspection: AtomicBool,
 }
 
 impl Session {
     /// This target's introspection process (shared by sessions on the same target); `None` when
     /// the `introspection` setting is off.
     pub fn introspector(&self) -> Option<&Introspector> {
-        self.introspection.then_some(&self.pool.introspector)
+        self.introspection
+            .load(Ordering::SeqCst)
+            .then_some(&self.pool.introspector)
+    }
+
+    /// Applies a changed `introspection` setting; turning it off stops the process.
+    pub fn set_introspection(&self, on: bool) {
+        if self.introspection.swap(on, Ordering::SeqCst) && !on {
+            self.pool.introspector.restart();
+        }
     }
 
     pub fn info(&self) -> &SessionInfo {

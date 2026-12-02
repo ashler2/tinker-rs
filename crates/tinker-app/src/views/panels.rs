@@ -24,6 +24,7 @@ pub const CONNECTION_NEW_ID: &str = "connection-new";
 pub const SETTINGS_SAVE_ID: &str = "settings-save";
 pub const SETTINGS_AUTO_RUN_ID: &str = "settings-auto-run";
 pub const SETTINGS_AUTOCOMPLETE_ID: &str = "settings-autocomplete";
+pub const SETTINGS_INTROSPECTION_ID: &str = "settings-introspection";
 
 pub fn row_id(kind: &str, index: usize) -> ElementId {
     ElementId::Name(format!("{kind}-{index}").into())
@@ -379,6 +380,17 @@ impl Workspace {
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         if let Some(form) = &mut this.settings_form {
                             form.autocomplete = *checked;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(
+                Checkbox::new(SETTINGS_INTROSPECTION_ID)
+                    .label("Complete members after -> and :: (keeps a PHP process per project)")
+                    .checked(form.introspection)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        if let Some(form) = &mut this.settings_form {
+                            form.introspection = *checked;
                             cx.notify();
                         }
                     })),

@@ -16,6 +16,7 @@ pub struct SettingsInput {
     pub run_timeout: String,
     pub auto_run: bool,
     pub autocomplete: bool,
+    pub introspection: bool,
 }
 
 impl SettingsInput {
@@ -28,6 +29,7 @@ impl SettingsInput {
             run_timeout: settings.run_timeout_secs.to_string(),
             auto_run: settings.auto_run,
             autocomplete: settings.autocomplete,
+            introspection: settings.introspection,
         }
     }
 }
@@ -82,6 +84,7 @@ pub fn apply_settings(
         font_size,
         auto_run: input.auto_run,
         autocomplete: input.autocomplete,
+        introspection: input.introspection,
         run_timeout_secs,
         ..current.clone()
     };
