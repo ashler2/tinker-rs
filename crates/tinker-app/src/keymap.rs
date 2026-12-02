@@ -58,7 +58,7 @@ pub const COMMANDS: &[Command] = &[
         "secondary-shift-o",
         ShowProjects
     ),
-    command!("show_history", "History", "secondary-y", ShowHistory),
+    command!("show_history", "History", "secondary-shift-h", ShowHistory),
     command!(
         "show_snippets",
         "Snippets",

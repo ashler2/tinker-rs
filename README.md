@@ -57,7 +57,7 @@ GUI apps on macOS don't get your shell's `PATH`. Herd's PHP is found by its fixe
 | Cmd+1 … Cmd+8, Cmd+9 | Go to tab 1–8, last tab (`select_tab_1` … `select_tab_9`) |
 | Cmd+O | Open project folder (`open_project`) |
 | Cmd+Shift+O | Recent projects and Sandbox (`show_projects`) |
-| Cmd+Y | History (`show_history`) |
+| Cmd+Shift+H | History (`show_history`) |
 | Cmd+Shift+S | Snippets (`show_snippets`) |
 | Cmd+S | Save as snippet (`save_snippet`) |
 | Cmd+Shift+C | Connections (`show_connections`) |

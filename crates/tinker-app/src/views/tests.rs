@@ -453,7 +453,7 @@ fn clicking_history_loads_the_code(cx: &mut TestAppContext) {
     h.wait_until(cx, |_| !storage.history(None).is_empty());
 
     h.set_code(cx, "<?php\n'other'");
-    h.press(cx, "secondary-y");
+    h.press(cx, "secondary-shift-h");
     assert_eq!(h.read(cx, |w, _| w.panel), Some(Panel::History));
     let row = h.label(cx, row_id("history", 0));
     assert!(row.starts_with("40 + 2 · ok · "), "{row}");
