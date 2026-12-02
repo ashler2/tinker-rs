@@ -50,10 +50,8 @@ pub fn title_for(spec: &TargetSpec, title: Option<&str>) -> String {
         title.push(' ');
         title.push_str(&connection);
     }
-    match environment(spec) {
-        Environment::Production => title.push_str(" PROD"),
-        Environment::Staging => title.push_str(" staging"),
-        Environment::Local => {}
+    if environment(spec) == Environment::Production {
+        title.push_str(" PROD");
     }
     title
 }
