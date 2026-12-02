@@ -61,6 +61,8 @@ pub enum Target {
     Local,
     Connection(usize),
     History(usize),
+    /// Run a tab's run `n` again.
+    Rerun(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

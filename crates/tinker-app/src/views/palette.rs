@@ -85,6 +85,20 @@ impl Workspace {
                     .hint(crate::app::shortcut(c.name, cx))
             })
             .collect();
+        for record in self.active_tab().read(cx).runs.iter().rev() {
+            entries.push(
+                Entry::new(
+                    Group::Commands,
+                    format!(
+                        "Re-run #{} {}",
+                        record.number,
+                        clock_time(record.started_ms)
+                    ),
+                    Target::Rerun(record.number),
+                )
+                .detail(record.first_line()),
+            );
+        }
         for (index, snippet) in self.snippets.iter().enumerate() {
             entries.push(
                 Entry::new(Group::Snippets, &snippet.label, Target::Snippet(index))
@@ -199,6 +213,11 @@ impl Workspace {
             }
             Target::Connection(index) => self.use_connection(Some(index), window, cx),
             Target::History(index) => self.load_history(index, new_tab, window, cx),
+            Target::Rerun(number) => {
+                self.active_tab()
+                    .clone()
+                    .update(cx, |tab, cx| tab.rerun(number, cx));
+            }
         }
     }
 
@@ -392,6 +411,7 @@ impl Workspace {
             Target::Command(name) => command_icon(name),
             Target::Snippet(_) => IconName::Bookmark,
             Target::History(_) => IconName::Clock,
+            Target::Rerun(_) => IconName::Play,
             Target::Sandbox => IconName::FlaskConical,
             Target::Project(_) => IconName::Folder,
             Target::Local => IconName::Laptop,
@@ -402,6 +422,14 @@ impl Workspace {
             },
         }
     }
+}
+
+/// `10:41` in local time.
+fn clock_time(ms: u64) -> String {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+    chrono::DateTime::<chrono::Local>::from(at)
+        .format("%H:%M")
+        .to_string()
 }
 
 /// The list child index of match `row`, counting the group labels above it.
