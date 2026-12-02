@@ -587,3 +587,24 @@ fn reports_cold_boot_timings() {
         eprintln!("Laravel fixture: {total:.0} ms total, {boot:.1} ms boot");
     }
 }
+
+#[test]
+fn laravel_short_class_names_resolve() {
+    let Some(out) = laravel("User::count()") else {
+        return;
+    };
+    assert_eq!(out.result(), Some(&int(10)));
+    let out = laravel("User::first()").unwrap();
+    let Some(Node::Model { class, .. }) = out.result() else {
+        panic!("{out:?}");
+    };
+    assert_eq!(class, "App\\Models\\User");
+}
+
+#[test]
+fn short_class_names_leave_plain_php_alone() {
+    let Some(out) = plain("class_exists('User')") else {
+        return;
+    };
+    assert_eq!(out.result(), Some(&Node::Bool { v: false }));
+}

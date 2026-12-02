@@ -47,6 +47,7 @@ final class Runner
             exit(1);
         }
         Capture::install($driver->app);
+        Aliases::register((string) $project);
         ini_set('display_errors', 'stderr');
 
         Io::emit('ready', [
