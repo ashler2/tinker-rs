@@ -92,3 +92,25 @@ fn a_boot_failure_explains_why(cx: &mut TestAppContext) {
     assert!(!label.contains("eval()'d"), "{label}");
     assert_eq!(h.label(cx, STATUS_ID), "Project failed to boot");
 }
+
+#[gpui_kit::test]
+fn run_selection_runs_only_the_selected_lines(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    let code = "<?php\ndump('first');\ndump('second');\n'last'";
+    h.set_code(cx, code);
+    h.wait_for(cx, |tab| tab.session().is_some());
+    let tab = h.tab(cx);
+    let start = code.find("dump('second')").unwrap();
+    h.with_window(cx, |_, cx| {
+        let editor = tab.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_selected_range(start..start + 4, cx)
+        });
+    });
+    h.press(cx, "secondary-shift-r");
+    h.wait_for(cx, |tab| tab.run.status == Status::Finished);
+    assert_eq!(h.label(cx, card_id(0)), "dump · line 3: \"second\"");
+    let cards = h.tab(cx).read_with(cx, |tab, _| tab.run.cards.len());
+    assert_eq!(cards, 2, "the dump and its returned value");
+    assert_eq!(h.code(cx), code);
+}

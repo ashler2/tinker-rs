@@ -869,6 +869,9 @@ impl Render for Workspace {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Run, _, cx| this.with_tab(cx, Tab::run)))
+            .on_action(
+                cx.listener(|this, _: &RunSelection, _, cx| this.with_tab(cx, Tab::run_selection)),
+            )
             .on_action(cx.listener(|this, _: &CancelRun, _, cx| this.with_tab(cx, Tab::cancel)))
             .on_action(cx.listener(|this, _: &ClearOutput, _, cx| this.with_tab(cx, Tab::clear)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))

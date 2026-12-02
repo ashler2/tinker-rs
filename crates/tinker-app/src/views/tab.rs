@@ -410,12 +410,24 @@ impl Tab {
     }
 
     pub fn run(&mut self, cx: &mut Context<Self>) {
+        let code = self.code(cx);
+        self.run_code(code, cx);
+    }
+
+    /// Runs only the lines the selection touches (the cursor's line without one).
+    pub fn run_selection(&mut self, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let code = selected_lines(&editor.value(), editor.selected_range());
+        self.run_code(code, cx);
+    }
+
+    fn run_code(&mut self, code: String, cx: &mut Context<Self>) {
         if self.run.is_running() {
             return;
         }
-        let code = self.code(cx);
-        self.ran_code = code.clone();
-        self.baseline = code.clone();
+        let text = self.code(cx);
+        self.ran_code = text.clone();
+        self.baseline = text;
         self.run = RunState::running();
         self.run_pressed = Some(std::time::Instant::now());
         self.start_ticker(cx);
@@ -870,6 +882,19 @@ impl Tab {
     }
 }
 
+/// The whole lines `range` touches, after one newline per line above them so error lines
+/// still match the editor.
+pub fn selected_lines(text: &str, range: std::ops::Range<usize>) -> String {
+    let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let mut end = range.end.max(range.start);
+    if end > range.start && text[..end].ends_with('\n') {
+        end -= 1;
+    }
+    let end = text[end..].find('\n').map_or(text.len(), |i| end + i);
+    let above = text[..start].matches('\n').count();
+    format!("{}{}", "\n".repeat(above), &text[start..end.max(start)])
+}
+
 pub const RUN_ID: &str = "run";
 pub const CANCEL_ID: &str = "cancel";
 pub const CLEAR_ID: &str = "clear";
@@ -1216,7 +1241,7 @@ impl Render for Tab {
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, location, next_layout, target_label};
+    use super::{Layout, location, next_layout, selected_lines, target_label};
     use gpui_kit::px;
     use tinker_core::runtime::TargetSpec;
     use tinker_core::transport::{Connection, ConnectionKind, Environment};
@@ -1250,6 +1275,22 @@ mod tests {
         let spec = TargetSpec::connection(connection(ssh, Some(Environment::Production)));
         assert_eq!(location(&spec), "deploy@host:/var/www/html");
         assert_eq!(target_label(&spec), "PROD prod-web-1");
+    }
+
+    #[test]
+    fn selections_run_whole_lines_in_place() {
+        let code = "<?php\n$a = 1;\n$b = 2;\n$a + $b";
+        let at = |s: &str| code.find(s).unwrap();
+        assert_eq!(selected_lines(code, at("1;")..at("1;")), "\n$a = 1;");
+        assert_eq!(
+            selected_lines(code, at("= 1")..at("2;")),
+            "\n$a = 1;\n$b = 2;"
+        );
+        assert_eq!(selected_lines(code, at("$a =")..at("$b")), "\n$a = 1;");
+        assert_eq!(
+            selected_lines(code, code.len()..code.len()),
+            "\n\n\n$a + $b"
+        );
     }
 
     #[test]
