@@ -422,3 +422,29 @@ fn editing_and_rerunning_clear_the_error_marker_and_its_popover(cx: &mut TestApp
     });
     assert_eq!(editor_marks(&h, cx), (0, false), "a clean run clears them");
 }
+
+#[gpui_kit::test]
+fn the_failing_line_gets_a_gutter_dot_until_the_code_changes(cx: &mut TestAppContext) {
+    use gpui_kit::AssetSource;
+    let Some(h) = open(cx) else { return };
+    h.run(cx, "<?php\n$user = null;\n$user->name();");
+    let tab = h.tab(cx);
+    let marks = |cx: &mut TestAppContext| {
+        tab.read_with(cx, |tab, cx| {
+            tab.gutter_marks(cx)
+                .iter()
+                .map(|mark| {
+                    let (icon, color) = mark.gutter_icon().expect("a gutter icon");
+                    (mark.row(), icon.to_string(), color)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let danger = cx.update(|cx| crate::theme::tokens(cx).danger);
+    let dot = crate::views::tab::ERROR_DOT.to_owned();
+    assert_eq!(marks(cx), vec![(2, dot.clone(), danger)]);
+    assert!(crate::app::AppAssets.load(&dot).unwrap().is_some());
+
+    type_text(&h, cx, " ");
+    assert_eq!(marks(cx), vec![]);
+}

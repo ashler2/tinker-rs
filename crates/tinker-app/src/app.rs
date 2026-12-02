@@ -168,6 +168,9 @@ pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == crate::views::tab::ERROR_DOT {
+            return Ok(Some(Cow::Borrowed(crate::views::tab::ERROR_DOT_SVG)));
+        }
         match ExtraIcons.load(path)? {
             Some(data) => Ok(Some(data)),
             None => gpui_kit::assets::Assets.load(path),

@@ -14,7 +14,9 @@ use crate::views::result::result_panel;
 use futures::StreamExt;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
+use gpui_kit::base::input::{
+    Diagnostic, DiagnosticSeverity, LineDecoration, LineDecorationProvider,
+};
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{
@@ -207,6 +209,7 @@ pub struct Tab {
     pub output_find: Entity<InputState>,
     _edits: Subscription,
     _find_changes: Subscription,
+    error_dots: Rc<ErrorDots>,
     _focus: [Subscription; 2],
 }
 
@@ -226,6 +229,7 @@ impl Tab {
             Rc::new(RefCell::new(Arc::new(Index::new(sources::keywords()))));
         let completion_session = SharedSession::default();
         register_php_grammar();
+        let error_dots = Rc::new(ErrorDots::default());
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx)
                 .language("php")
@@ -243,6 +247,7 @@ impl Tab {
             lsp.set_completion_highlighter(Rc::new(|query, item| {
                 highlight_characters(query.trim_start_matches(['-', '>', ':', '?']), item)
             }));
+            editor.create_line_decorations_collection(error_dots.clone(), cx);
             editor
         });
         let edits = cx.subscribe(&editor, |tab, _, event: &InputEvent, cx| {
@@ -296,6 +301,7 @@ impl Tab {
             output_find,
             _edits: edits,
             _find_changes: find_changes,
+            error_dots,
             _focus: focus,
         };
         if open {
@@ -873,6 +879,11 @@ impl Tab {
     }
 
     #[cfg(test)]
+    pub fn gutter_marks(&self, cx: &App) -> Vec<LineDecoration> {
+        self.error_dots.line_decorations(0..usize::MAX, cx)
+    }
+
+    #[cfg(test)]
     pub fn warm(&self) -> &WarmState {
         &self.warm
     }
@@ -911,6 +922,14 @@ impl Tab {
             let message = format!("{}: {}", error.exception.class, error.exception.message);
             diagnostics.push(mark(line, &message, DiagnosticSeverity::Error));
         }
+        *self.error_dots.0.borrow_mut() = self
+            .run
+            .error
+            .as_ref()
+            .and_then(|error| error.exception.editor_line)
+            .map(|line| line.saturating_sub(1) as usize)
+            .into_iter()
+            .collect();
         for warning in &self.run.warnings {
             if let Some(line) = warning.editor_line {
                 diagnostics.push(mark(line, &warning.message, DiagnosticSeverity::Warning));
@@ -929,8 +948,9 @@ impl Tab {
 
     /// Drops the last run's markers and any popover showing one, which no longer match the code.
     fn clear_editor_marks(&self, cx: &mut Context<Self>) {
+        let dotted = !std::mem::take(&mut *self.error_dots.0.borrow_mut()).is_empty();
         self.editor.update(cx, |editor, cx| {
-            let marked = editor.diagnostics().is_some_and(|set| !set.is_empty());
+            let marked = dotted || editor.diagnostics().is_some_and(|set| !set.is_empty());
             if let Some(set) = editor.diagnostics_mut() {
                 set.clear();
             }
@@ -1599,6 +1619,30 @@ impl Tab {
 }
 
 /// `Run ⌘R`, or just `Run` when the command is unbound.
+/// Asset path of the gutter dot on the failing line.
+pub const ERROR_DOT: &str = "icons/tinker-error-dot.svg";
+pub const ERROR_DOT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/></svg>"#;
+
+/// Puts a dot in the gutter on the rows of the last run's error.
+#[derive(Default)]
+pub struct ErrorDots(RefCell<Vec<usize>>);
+
+impl LineDecorationProvider for ErrorDots {
+    fn line_decorations(&self, rows: std::ops::Range<usize>, cx: &App) -> Vec<LineDecoration> {
+        let color = theme::tokens(cx).danger;
+        self.0
+            .borrow()
+            .iter()
+            .filter(|row| rows.contains(*row))
+            .map(|&row| LineDecoration::new(row).with_gutter_icon(ERROR_DOT, color))
+            .collect()
+    }
+
+    fn has_gutter_icons(&self) -> bool {
+        true
+    }
+}
+
 /// Swaps gpui-kit's PHP grammar, which needs a leading `<?php` to see any PHP, for the
 /// PHP-only one, where the tag is optional as it is in a tab.
 pub fn register_php_grammar() {
