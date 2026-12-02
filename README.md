@@ -1,54 +1,63 @@
 # tinker-rs
 
-A fast, native desktop app for running PHP and Laravel code against your local projects, in Docker containers or over SSH. Built in Rust with GPUI. macOS first; Windows and Linux build.
+A fast, native desktop app for running PHP and Laravel code against your real projects: on this machine, inside a Docker container or over SSH. Written in Rust with [GPUI](https://www.gpui.rs/). It runs on macOS, Windows and Linux.
 
-Status: MVP.
+![tinker-rs running a dump and a collection against a Laravel app](docs/screenshot-dark.jpg)
 
-## Features
+Type some PHP, press **⌘R**, and see the result as a card you can explore: a tree for a model, a sortable table for a collection, and every query it ran, flagged when it's repeated (N+1), slow or a write.
 
-- PHP editor with highlighting. The last expression is returned, no `return` needed.
-- Results as cards: one per `dump()` plus the final value, as a collapsible tree or plain text.
-- Table view for lists of models or arrays: sort, filter, copy a row as JSON or the table as CSV. Up to 5000 rows (`max_rows`); longer lists say `showing 5000 of 12000 rows`.
-- Error card with class, message and frames; `file:line` opens your editor.
-- Queries tab: summary (count, total, slowest, repeated, writes), Grouped or In order. The same query run repeatedly from one editor line groups as `×N` with an N+1 flag and a fix hint; queries over `slow_query_ms` (100 ms) are marked slow; INSERT/UPDATE/DELETE/TRUNCATE/DDL queries are marked as writes in every environment. The Queries badge turns amber for repeats or slow queries and red when a write ran.
-- Output and warnings panels.
-- Warm worker: the project is booted before you press Run, so a run is mostly your code's own time. Each run gets a fresh process, and a file change in the project boots a new one.
-- Tabs, each with its own project, connection and code, restored on launch.
-- Run strip: each tab keeps its last 10 runs as chips (`#3 10 rows 72 ms`, `cold`, `error`; 3 when stacked). Click one to see that run with its own folds and modes; if the editor has changed since, a banner offers Restore code and Back to latest. While a new run hasn't sent output yet, the previous one stays on screen, dimmed. The palette lists `Re-run #n` for each.
-- Pin a card (pin icon) to keep its run: it stays in the strip, shows above newer runs and is saved with the tab (without `$hidden` values; marked "truncated" when values were cut short).
-- Resizable editor/results split; when the results pane gets narrower than 440 px it stacks under the editor.
-- First run (nothing to restore, no project given): an "Open a project" picker with Sandbox first (Enter boots it), projects found in Herd's parked folders with framework and PHP constraint, Open folder… and Add a Docker or SSH connection. Press `/` to search the list.
-- New sandbox tabs open with commented starter code; the empty results pane offers three plain-PHP examples (click replaces the code, Cmd-click opens a new tab).
-- Testbench packages: the connection segment reads Testbench, the status bar shows Laravel and Testbench versions, the database and whether migrations ran, and a line above the results lists the package providers that booted.
-- Recent projects, a plain PHP sandbox, per-project history (last 50 runs, starred runs kept forever) and snippets in a searchable sidebar.
-- Command palette, configurable shortcuts, a `⋯` menu (Settings, Projects, Connections, Theme, …); Projects, Connections and Settings open as dialogs. Theme follows the OS or is set to light or dark (`theme` in `settings.json`).
-- Header worker indicator: ready, warming, running, connecting or failed. Status bar: framework and database on the left, PHP time, SQL time and peak memory of the last run on the right.
-- Laravel, Orchestra Testbench (packages), any Composer project, or bare PHP.
+- **Fast.** The app opens in about a third of a second. The project is booted in the background before you press Run, so a warm Laravel run takes milliseconds, not the second or two a cold `artisan tinker` boot takes.
+- **Native.** No Electron and no web view. The window is drawn on the GPU.
+- **Safe near production.** Staging and production connections are clearly coloured, the first run asks first, and code that looks like it writes asks you to type the connection name.
+- **Yours.** It runs your own project's code and vendor folder, with your PHP. Nothing is copied to the target: the runner is streamed over stdin.
 
-## Install and build
+> Status: early (0.x). It's used daily on macOS. Windows and Linux build and pass CI but are less tested. Builds aren't signed yet.
 
-Needs Rust (stable) and a local PHP 8.2+. On macOS, Laravel Herd's PHP is found automatically, including `herd isolate` versions; otherwise PHP on `PATH`, or set it in Settings.
+## Quick start
+
+You need Rust (stable) and PHP 8.2+. On macOS, Laravel Herd's PHP is found automatically, including `herd isolate` versions. Otherwise the app uses `php` on your `PATH`, or the PHP you set in Settings.
 
 ```bash
-cargo build --release          # target/release/tinker-rs
-cargo run -p tinker-app        # launch the GUI
-cargo test --workspace         # tests (Herd's PHP or TINKER_PHP; Laravel tests need the fixture below)
-scripts/make-laravel-fixture.sh  # Laravel app with seeded users in target/fixtures/laravel
+git clone https://github.com/ashler2/tinker-rs
+cd tinker-rs
+cargo run --release -p tinker-app
 ```
 
-Linux needs the GPUI system libraries: `pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1` (see `.github/workflows/ci.yml`).
+On first launch, pick the Sandbox (plain PHP, nothing to set up), a project found in Herd's parked folders, or any folder with **Open folder…**. Then write code and press **⌘R**. The last expression is the result, so you don't need `return`.
 
-## Packaging
-
-```bash
-cargo install cargo-packager --locked
-scripts/package.sh             # macOS: .app + .dmg; Linux: .deb + AppImage; Windows: NSIS .exe
-scripts/package.sh wix         # or pick formats
+```php
+dump(User::first());
+User::where('created_at', '>', now()->subWeek())->get()
 ```
 
-Output goes to `target/packages`. Config is `[package.metadata.packager]` in `crates/tinker-app/Cargo.toml`; the icon is generated by `scripts/make-icon.py`. Builds are unsigned: macOS will ask you to right-click > Open the first time. Signing and notarisation are not set up yet.
+To build an installable app instead (`.app`/`.dmg`, `.deb`/AppImage or an NSIS `.exe`), see [Packaging](#packaging).
 
-Launched from Finder or the Dock, the app reads your login shell's `PATH` once in the background (`$SHELL -ilc`, 2 s timeout) and adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.cargo/bin` and Herd's bin dir. That `PATH` is used to find PHP, `docker` and `ssh`, and is passed to them. Started from a terminal, its `PATH` is used as is.
+## What you get
+
+**Editor**
+- PHP highlighting and completion: classes, methods, model attributes and relations from your project, with signatures and docblocks on hover.
+- Run everything (⌘R) or just the selected lines (⇧⌘R).
+- Errors mark the failing line in the editor.
+
+**Results**
+- One card per `dump()` plus the final value. Each card can show a tree, a table or plain text. You can copy a value or its path, pin a card, or expand it to fill the pane.
+- Tables of models or arrays (up to 5,000 rows): sort, filter, pick a row with the keyboard and copy it as JSON, or copy the whole table as CSV.
+- Model `$hidden` attributes (passwords, tokens) are masked until you reveal them, and are never saved or printed by `--smoke`.
+- Error card: the class, the message, your code's line, app frames that open in your editor, and vendor frames folded away.
+- **Queries** tab: count, total and slowest time. Repeated queries are grouped as `×N` with an N+1 flag and a fix hint. Queries over `slow_query_ms` are marked slow, and writes are marked in red.
+- **Output** tab: `echo` output, warnings, Laravel log lines and stderr.
+- A run strip keeps each tab's last 10 runs. Click an older run to see it again, restore its code, or re-run it from the palette.
+
+**Projects and connections**
+- Laravel, Orchestra Testbench packages, any Composer project, or bare PHP.
+- Docker (`docker exec`) and SSH (your system `ssh`, so `~/.ssh/config`, keys and agents work) connections.
+- Each tab has its own project, connection and code, restored on launch.
+- Per-project history (last 50 runs, and starred runs are kept for good), plus project and global snippets.
+
+**Getting around**
+- Command palette (⇧⌘P) with prefixes: `#` snippets, `/` projects, `@` connections, `!` history.
+- Keyboard first: every command has a configurable shortcut, and the results pane can be driven entirely from the keyboard.
+- Light and dark themes, following the OS by default.
 
 ## Keyboard shortcuts
 
@@ -150,6 +159,54 @@ php/                 the runner, embedded into core; protocol in php/PROTOCOL.md
 
 PHP starts with a tiny `-r` loader that reads the runner from stdin, boots the project, reports `ready` and waits. Code goes in as one framed message; results come back as NDJSON events (output, dump, query, warning, log, result, error, done). See `crates/tinker-core/README.md`.
 
+## Packaging
+
+```bash
+cargo install cargo-packager --locked
+scripts/package.sh             # macOS: .app + .dmg; Linux: .deb + AppImage; Windows: NSIS .exe
+scripts/package.sh wix         # or pick formats
+```
+
+Output goes to `target/packages`. Config is `[package.metadata.packager]` in `crates/tinker-app/Cargo.toml`; the icon is generated by `scripts/make-icon.py`. Builds are unsigned: macOS will ask you to right-click > Open the first time. Signing and notarisation are not set up yet.
+
+Launched from Finder or the Dock, the app reads your login shell's `PATH` once in the background (`$SHELL -ilc`, 2 s timeout) and adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.cargo/bin` and Herd's bin dir. That `PATH` is used to find PHP, `docker` and `ssh`, and is passed to them. Started from a terminal, its `PATH` is used as is.
+
+
+## Development
+
+```bash
+cargo build                                  # whole workspace
+cargo test --workspace                       # all tests
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+```
+
+Tests use Herd's PHP or `TINKER_PHP`. The Laravel and Testbench runner tests need the fixtures, and skip when they're missing:
+
+```bash
+scripts/make-laravel-fixture.sh              # target/fixtures/laravel, 10 seeded users
+scripts/make-testbench-fixture.sh            # target/fixtures/testbench
+TINKER_FIXTURE=$PWD/target/fixtures/laravel cargo test --workspace
+```
+
+Linux needs the GPUI system libraries: `pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1` (see `.github/workflows/ci.yml`).
+
+CI runs fmt, clippy and the tests on Linux and Windows for every push to `main`. The UI is tested headlessly with GPUI's test platform (`crates/tinker-app/src/views/tests`), so the tests don't need a display.
+
+The specs live in `plan/` and the design work in `design/`.
+
+## Versioning
+
+tinker-rs follows [Semantic Versioning](https://semver.org/). While it's 0.x, a minor bump (0.2 → 0.3) may change settings or behaviour, and a patch bump (0.2.0 → 0.2.1) is fixes only.
+
+- The version is set once, in `[workspace.package]` in the root `Cargo.toml`, and both crates inherit it. The app shows it under **About** in the `⋯` menu.
+- Every change worth noting goes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) in the same commit.
+- To release: move **Unreleased** to a new version heading with the date, bump the version in `Cargo.toml`, commit `Release vX.Y.Z`, and tag it `vX.Y.Z`.
+
 ## Not yet
 
-Magic comments, log viewer, LSP autocomplete, info panels, HTML/mail preview, AI, MCP, Xdebug, themes, other frameworks, Vapor/Forge/Cloud/Kubernetes connections, auto-update, code signing and notarisation.
+Magic comments, a log viewer, an LSP-backed language server, HTML/mail preview, Xdebug, frameworks other than Laravel/Testbench, Vapor/Forge/Kubernetes connections, auto-update, and code signing and notarisation.
+
+## License
+
+Not chosen yet. Until a license is added, all rights are reserved.
