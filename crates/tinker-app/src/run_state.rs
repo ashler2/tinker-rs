@@ -1,6 +1,6 @@
 use crate::plain;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tinker_core::protocol::{
     Done, ErrorEvent, Event, Node, Phase, Query, Ready, StackFrame, Warning,
 };
@@ -44,6 +44,49 @@ impl Card {
     }
 }
 
+/// What wrote a line to the Output stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamKind {
+    /// `echo`/`print` output, and stdout that bypassed capture.
+    Echo,
+    /// A Laravel log message, with its PSR-3 level.
+    Log(String),
+    Stderr,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamLine {
+    /// When the app received it.
+    pub at: SystemTime,
+    pub kind: StreamKind,
+    pub text: String,
+}
+
+impl StreamLine {
+    /// The line as shown in the stream, without its timestamp: `[info] x`, `stderr: x`.
+    pub fn label(&self) -> String {
+        match &self.kind {
+            StreamKind::Echo => self.text.clone(),
+            StreamKind::Log(level) => format!("[{level}] {}", self.text),
+            StreamKind::Stderr => format!("stderr: {}", self.text),
+        }
+    }
+}
+
+/// `10:51:07.112` in local time.
+pub fn format_stamp(at: SystemTime) -> String {
+    chrono::DateTime::<chrono::Local>::from(at)
+        .format("%H:%M:%S%.3f")
+        .to_string()
+}
+
+/// Identical warnings (same level, message and place) merged, in first-seen order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WarningGroup {
+    pub warning: Warning,
+    pub count: usize,
+}
+
 /// Everything one run produced, built up from its event stream.
 #[derive(Debug, Clone, Default)]
 pub struct RunState {
@@ -52,7 +95,10 @@ pub struct RunState {
     pub ready: Option<Ready>,
     pub cards: Vec<Card>,
     pub queries: Vec<Query>,
-    pub output: String,
+    /// Echo output, log messages and stderr, in arrival order.
+    pub stream: Vec<StreamLine>,
+    /// The last echo line has no newline yet, so the next echo continues it.
+    echo_open: bool,
     pub warnings: Vec<Warning>,
     pub error: Option<ErrorEvent>,
     pub done: Option<Done>,
@@ -95,12 +141,17 @@ impl RunState {
                 self.ready = Some(ready);
             }
             RunEvent::Event(event) => self.apply_event(event),
-            RunEvent::Raw(line) => {
-                self.output.push_str(&line);
-                self.output.push('\n');
-            }
+            RunEvent::Raw(line) => self.push_echo(&format!("{line}\n")),
             RunEvent::Invalid { line, .. } => self.invalid.push(line),
             RunEvent::Finished(summary) => {
+                let now = SystemTime::now();
+                for line in summary.stderr.trim_end().lines() {
+                    self.stream.push(StreamLine {
+                        at: now,
+                        kind: StreamKind::Stderr,
+                        text: line.to_owned(),
+                    });
+                }
                 if self.ready.is_none() {
                     self.ready = summary.ready.clone();
                 }
@@ -113,7 +164,7 @@ impl RunState {
     fn apply_event(&mut self, event: Event) {
         match event {
             Event::Ready(ready) => self.ready = Some(ready),
-            Event::Output { text } => self.output.push_str(&text),
+            Event::Output { text } => self.push_echo(&text),
             Event::Dump(dump) => self.cards.push(Card {
                 kind: CardKind::Dump,
                 line: dump.line,
@@ -132,8 +183,70 @@ impl RunState {
             }),
             Event::Error(error) => self.error = Some(error),
             Event::Done(done) => self.done = Some(done),
-            Event::IntrospectResult(_) | Event::Log { .. } => {}
+            Event::Log { level, message, .. } => {
+                self.echo_open = false;
+                self.stream.push(StreamLine {
+                    at: SystemTime::now(),
+                    kind: StreamKind::Log(level),
+                    text: message,
+                });
+            }
+            Event::IntrospectResult(_) => {}
         }
+    }
+
+    fn push_echo(&mut self, text: &str) {
+        let at = SystemTime::now();
+        let mut parts = text.split('\n').peekable();
+        while let Some(part) = parts.next() {
+            let last = parts.peek().is_none();
+            if last && part.is_empty() {
+                self.echo_open = false;
+                break;
+            }
+            match self.stream.last_mut() {
+                Some(line) if self.echo_open && line.kind == StreamKind::Echo => {
+                    line.text.push_str(part)
+                }
+                _ => self.stream.push(StreamLine {
+                    at,
+                    kind: StreamKind::Echo,
+                    text: part.to_owned(),
+                }),
+            }
+            self.echo_open = last;
+        }
+    }
+
+    /// Echo output as printed.
+    pub fn output_text(&self) -> String {
+        let mut out = String::new();
+        let echoes: Vec<&StreamLine> = self
+            .stream
+            .iter()
+            .filter(|l| l.kind == StreamKind::Echo)
+            .collect();
+        for (i, line) in echoes.iter().enumerate() {
+            out.push_str(&line.text);
+            if i + 1 < echoes.len() || !self.echo_open {
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    pub fn warning_groups(&self) -> Vec<WarningGroup> {
+        let mut groups: Vec<WarningGroup> = Vec::new();
+        for warning in &self.warnings {
+            match groups.iter_mut().find(|g| g.warning == *warning) {
+                Some(group) => group.count += 1,
+                None => groups.push(WarningGroup {
+                    warning: warning.clone(),
+                    count: 1,
+                }),
+            }
+        }
+        groups
     }
 
     pub fn outcome(&self) -> Option<&Outcome> {
@@ -158,7 +271,7 @@ impl RunState {
     pub fn is_empty(&self) -> bool {
         self.cards.is_empty()
             && self.queries.is_empty()
-            && self.output.is_empty()
+            && self.stream.is_empty()
             && self.warnings.is_empty()
             && self.error.is_none()
             && self.stderr().is_empty()
@@ -227,7 +340,7 @@ impl RunState {
             })).collect::<Vec<_>>(),
             "queries": self.queries.len(),
             "query_ms": round(self.query_time_ms()),
-            "output": self.output,
+            "output": self.output_text(),
             "warnings": self.warnings.iter().map(|w| &w.message).collect::<Vec<_>>(),
             "error": error,
             "stderr": self.stderr(),
@@ -376,13 +489,71 @@ mod tests {
 
         assert_eq!(state.status, Status::Finished);
         assert_eq!(state.warm, Some(true));
-        assert_eq!(state.output, "hiraw\n");
+        assert_eq!(state.output_text(), "hiraw\n");
         assert_eq!(state.cards.len(), 2);
         assert_eq!(state.cards[0].title(), "dump x · line 2");
         assert_eq!(state.cards[1].title(), "Result");
         assert_eq!(state.result(), Some(&int(2)));
         assert_eq!(state.query_time_ms(), 1.25);
         assert_eq!(state.status_text(), "Done in 12 ms");
+    }
+
+    #[test]
+    fn echo_logs_and_stderr_become_stream_lines() {
+        let mut state = RunState::running();
+        let echo = |text: &str| RunEvent::Event(Event::Output { text: text.into() });
+        state.apply(echo("Processing "));
+        state.apply(echo("240 orders\nnext"));
+        state.apply(RunEvent::Event(Event::Log {
+            level: "info".into(),
+            message: "x".into(),
+            channel: Some("stack".into()),
+            line: Some(2),
+        }));
+        state.apply(echo("after\n"));
+        state.apply(RunEvent::Finished(RunSummary {
+            stderr: "PHP Warning: boom\n".into(),
+            ..match finished(Outcome::Ok) {
+                RunEvent::Finished(summary) => summary,
+                _ => unreachable!(),
+            }
+        }));
+        let labels: Vec<String> = state.stream.iter().map(StreamLine::label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Processing 240 orders",
+                "next",
+                "[info] x",
+                "after",
+                "stderr: PHP Warning: boom"
+            ]
+        );
+        assert_eq!(state.output_text(), "Processing 240 orders\nnext\nafter\n");
+        assert_eq!(format_stamp(SystemTime::now()).len(), "10:51:07.112".len());
+    }
+
+    #[test]
+    fn identical_warnings_merge() {
+        let mut state = RunState::running();
+        let warning = |message: &str| Warning {
+            level: "warning".into(),
+            message: message.into(),
+            file: Some("/app/Tax.php".into()),
+            line: Some(31),
+            editor_line: Some(4),
+        };
+        for _ in 0..240 {
+            state.apply(RunEvent::Event(Event::Warning(warning("vat"))));
+        }
+        state.apply(RunEvent::Event(Event::Warning(warning("other"))));
+        let groups = state.warning_groups();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(
+            (groups[0].warning.message.as_str(), groups[0].count),
+            ("vat", 240)
+        );
+        assert_eq!(groups[1].count, 1);
     }
 
     #[test]

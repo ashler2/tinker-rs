@@ -1,5 +1,8 @@
 use crate::plain;
-use crate::run_state::{Card, FrameGroup, RunState, Status, format_ms, group_frames, short_path};
+use crate::run_state::{
+    Card, FrameGroup, RunState, Status, StreamKind, StreamLine, WarningGroup, format_ms,
+    format_stamp, group_frames, short_path,
+};
 use crate::theme::{self, Palette};
 use crate::value_tree::{self, Row};
 use crate::views::tab::{Section, Tab, TableUi};
@@ -119,8 +122,10 @@ fn results_header(tab: &Tab, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElem
     let result_badge =
         (results > 0).then(|| (results.to_string(), failed.then_some(tokens.danger)));
     let queries_badge = (!run.queries.is_empty()).then(|| (run.queries.len().to_string(), None));
-    let lines = run.output.lines().count() + run.warnings.len();
-    let output_badge = (lines > 0).then(|| (lines.to_string(), None));
+    let groups = run.warning_groups().len();
+    let lines = run.stream.len() + groups;
+    let output_badge =
+        (lines > 0).then(|| (lines.to_string(), (groups > 0).then_some(tokens.warn)));
     let word = state_word(run);
     let status = run.status_text();
     let state_icon = match word {
@@ -178,6 +183,19 @@ fn results_header(tab: &Tab, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElem
                 .child(word)
                 .into_any_element(),
         );
+    if tab.view.section == Section::Output {
+        header = header.child(
+            div()
+                .w(px(180.))
+                .child(
+                    Input::new(&tab.output_find)
+                        .xsmall()
+                        .prefix(theme::icon(IconName::Search, theme::ICON))
+                        .cleanable(true),
+                )
+                .id(OUTPUT_FIND_ID),
+        );
+    }
     if tab.view.section == Section::Result {
         header = header.child(
             Button::new(PLAIN_ID)
@@ -401,7 +419,7 @@ pub fn leading_children(tab: &Tab) -> usize {
             run.outcome(),
             Some(Outcome::Failed(_) | Outcome::Exited | Outcome::TimedOut)
         );
-    usize::from(problem) + run.warnings.len()
+    usize::from(problem) + usize::from(!run.warnings.is_empty())
 }
 
 fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
@@ -423,9 +441,8 @@ fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
             list.push(problem_card(title, &message, cx).into_any_element());
         }
     }
-    for warning in &run.warnings {
-        list.push(warning_card(tab, warning, cx).into_any_element());
-    }
+    let tokens = theme::tokens(cx);
+    list.extend(warnings_strip(tab, &tokens, cx));
     for (index, card) in run.cards.iter().enumerate() {
         list.push(value_card(tab, index, card, cx));
     }
@@ -622,31 +639,6 @@ fn frame_row(
             .on_click(cx.listener(move |tab, _, _, _| tab.open_in_editor(&file, line)));
     }
     row
-}
-
-fn warning_card(tab: &Tab, warning: &Warning, cx: &App) -> Div {
-    let theme = cx.theme();
-    let location = match (warning.editor_line, &warning.file, warning.line) {
-        (Some(line), _, _) => format!(" · line {line}"),
-        (None, Some(file), Some(line)) => {
-            format!(" · {}:{line}", short_path(file, tab.spec_project()))
-        }
-        _ => String::new(),
-    };
-    div()
-        .h_flex()
-        .gap_2()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .bg(theme.warning.opacity(0.12))
-        .text_sm()
-        .child(
-            div()
-                .text_color(theme.warning)
-                .child(format!("{}{location}", warning.level)),
-        )
-        .child(div().child(warning.message.clone()))
 }
 
 fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> AnyElement {
@@ -1120,51 +1112,305 @@ fn query_row(index: usize, query: &Query, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn output_section(tab: &Tab, cx: &App) -> Div {
+pub const OUTPUT_FIND_ID: &str = "output-find";
+pub const WARNINGS_STRIP_ID: &str = "warnings-strip";
+pub const WARNINGS_LINK_ID: &str = "warnings-view";
+
+pub fn warning_group_id(index: usize) -> ElementId {
+    ElementId::Name(format!("warning-group-{index}").into())
+}
+
+pub fn stream_line_id(index: usize) -> ElementId {
+    ElementId::Name(format!("stream-{index}").into())
+}
+
+fn level_name(level: &str) -> String {
+    let mut chars = level.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+fn group_label(group: &WarningGroup) -> String {
+    let mut label = format!(
+        "{}: {}",
+        level_name(&group.warning.level),
+        group.warning.message
+    );
+    if group.count > 1 {
+        label.push_str(&format!(" raised {} times", group.count));
+    }
+    label
+}
+
+/// Where a warning happened, and what clicking that does.
+fn warning_place(tab: &Tab, warning: &Warning) -> Option<(String, Place)> {
+    match (&warning.file, warning.line, warning.editor_line) {
+        (Some(file), Some(line), _) if !is_runner_file(file) => Some((
+            format!("{}:{line}", short_path(file, tab.spec_project())),
+            Place::File(file.clone(), line),
+        )),
+        (_, _, Some(line)) => Some((format!("editor line {line}"), Place::Editor(line))),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
+enum Place {
+    File(String, u32),
+    Editor(u32),
+}
+
+fn go_to(tab: &mut Tab, place: &Place, window: &mut Window, cx: &mut Context<Tab>) {
+    match place {
+        Place::File(file, line) => tab.open_in_editor(file, *line),
+        Place::Editor(line) => tab.go_to_line(*line, window, cx),
+    }
+}
+
+fn place_link(
+    id: ElementId,
+    text: String,
+    place: Place,
+    tokens: &Palette,
+    cx: &mut Context<Tab>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex_none()
+        .text_color(tokens.muted)
+        .underline()
+        .cursor_pointer()
+        .hover(|s| s.text_color(tokens.fg))
+        .child(text.clone())
+        .on_click(cx.listener(move |tab, _, window, cx| {
+            cx.stop_propagation();
+            go_to(tab, &place, window, cx);
+        }))
+        .test_support()
+        .aria_label(text)
+        .into_any_element()
+}
+
+/// The amber strip at the top of Result: "2 warnings  first message  View in Output".
+fn warnings_strip(tab: &Tab, tokens: &Palette, cx: &mut Context<Tab>) -> Option<AnyElement> {
+    let groups = tab.run.warning_groups();
+    let first = groups.first()?;
+    let count = match groups.len() {
+        1 => "1 warning".to_owned(),
+        n => format!("{n} warnings"),
+    };
+    let mut message = first.warning.message.clone();
+    if let Some((place, _)) = warning_place(tab, &first.warning) {
+        message.push_str(&format!(" in {place}"));
+    }
+    Some(
+        div()
+            .id(WARNINGS_STRIP_ID)
+            .test_support()
+            .aria_label(format!("{count} {message}"))
+            .h_flex()
+            .flex_none()
+            .gap_2()
+            .h(theme::PANE_HEADER)
+            .px_3()
+            .rounded(theme::RADIUS)
+            .bg(tokens.warn_bg)
+            .text_size(theme::META_TEXT)
+            .child(
+                div()
+                    .text_color(tokens.warn)
+                    .child(theme::icon(IconName::TriangleAlert, theme::ICON)),
+            )
+            .child(div().flex_none().font_semibold().child(count))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(mono(cx))
+                    .text_color(tokens.muted)
+                    .child(message),
+            )
+            .child(
+                div()
+                    .id(WARNINGS_LINK_ID)
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child("View in Output")
+                    .on_click(cx.listener(|tab, _, _, cx| {
+                        tab.view.section = Section::Output;
+                        cx.notify();
+                    }))
+                    .test_support(),
+            )
+            .into_any_element(),
+    )
+}
+
+fn heading(text: String, tokens: &Palette) -> Div {
+    div()
+        .text_size(theme::META_TEXT)
+        .text_color(tokens.muted)
+        .child(text)
+}
+
+fn output_section(tab: &Tab, cx: &mut Context<Tab>) -> Div {
     let run = &tab.run;
-    let stderr = run.stderr();
-    if run.output.is_empty() && stderr.is_empty() && run.invalid.is_empty() {
+    let groups = run.warning_groups();
+    if run.stream.is_empty() && groups.is_empty() && run.invalid.is_empty() {
         return empty("No output.", cx);
     }
-    let theme = cx.theme();
-    let lines = |text: &str| {
-        text.lines()
-            .map(|line| div().min_h(px(16.)).child(line.replace(' ', "\u{a0}")))
+    let tokens = theme::tokens(cx);
+    let find = tab.output_find.read(cx).value().trim().to_lowercase();
+    let matches = |text: &str| find.is_empty() || text.to_lowercase().contains(&find);
+    let mut section = div().v_flex().gap_2();
+
+    let shown: Vec<(usize, &WarningGroup)> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| matches(&group_label(g)))
+        .collect();
+    if !shown.is_empty() {
+        let mut list = div()
+            .v_flex()
+            .rounded(theme::RADIUS)
+            .border_1()
+            .border_color(tokens.border);
+        for (position, (index, group)) in shown.into_iter().enumerate() {
+            let place = warning_place(tab, &group.warning);
+            let text = format!(
+                "{}: {}",
+                level_name(&group.warning.level),
+                group.warning.message
+            );
+            list = list.child(
+                div()
+                    .id(warning_group_id(index))
+                    .test_support()
+                    .aria_label(group_label(group))
+                    .h_flex()
+                    .items_start()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .when(position > 0, |s| s.border_t_1().border_color(tokens.border))
+                    .child(
+                        div()
+                            .pt(px(2.))
+                            .text_color(tokens.warn)
+                            .child(theme::icon(IconName::TriangleAlert, theme::ICON)),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(mono(cx))
+                            .text_size(code_size(cx))
+                            .child(text)
+                            .when(group.count > 1, |s| {
+                                s.child(
+                                    div()
+                                        .text_color(tokens.muted)
+                                        .child(format!("raised {} times", group.count)),
+                                )
+                            }),
+                    )
+                    .children(place.map(|(text, place)| {
+                        div().text_size(theme::META_TEXT).child(place_link(
+                            ElementId::Name(format!("warning-place-{index}").into()),
+                            text,
+                            place,
+                            &tokens,
+                            cx,
+                        ))
+                    }))
+                    .into_any_element(),
+            );
+        }
+        section = section
+            .child(heading(format!("Warnings ({})", groups.len()), &tokens))
+            .child(list);
+    }
+
+    let lines: Vec<(usize, &StreamLine)> = run
+        .stream
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| matches(&line.label()))
+        .collect();
+    if !lines.is_empty() || !run.invalid.is_empty() {
+        let label = lines
+            .iter()
+            .map(|(_, line)| line.label())
             .collect::<Vec<_>>()
-    };
-    let mut section = div()
-        .v_flex()
-        .gap_2()
-        .font_family(mono(cx))
-        .text_size(code_size(cx));
-    if !run.output.is_empty() {
-        section = section.child(
-            div()
-                .id(OUTPUT_ID)
-                .test_support()
-                .aria_label(run.output.clone())
-                .v_flex()
-                .children(lines(&run.output)),
-        );
-    }
-    if !stderr.is_empty() {
-        section = section.child(
-            div()
-                .v_flex()
-                .p_2()
-                .rounded_md()
-                .bg(theme.muted)
-                .text_color(theme.muted_foreground)
-                .child(div().text_xs().child("stderr"))
-                .children(lines(stderr)),
-        );
-    }
-    for line in &run.invalid {
-        section = section.child(
-            div()
-                .text_color(theme.warning)
-                .child(format!("unreadable runner line: {line}")),
-        );
+            .join("\n");
+        let mut stream = div()
+            .id(OUTPUT_ID)
+            .test_support()
+            .aria_label(label)
+            .v_flex()
+            .px_3()
+            .py_2()
+            .rounded(theme::RADIUS)
+            .border_1()
+            .border_color(tokens.border)
+            .font_family(mono(cx))
+            .text_size(code_size(cx));
+        for (index, line) in lines {
+            let (prefix, color) = match &line.kind {
+                StreamKind::Echo => (None, tokens.fg),
+                StreamKind::Log(level) => (Some(format!("[{level}]")), tokens.fg),
+                StreamKind::Stderr => (Some("stderr:".to_owned()), tokens.danger),
+            };
+            stream = stream.child(
+                div()
+                    .id(stream_line_id(index))
+                    .test_support()
+                    .aria_label(line.label())
+                    .h_flex()
+                    .items_start()
+                    .gap_3()
+                    .min_h(px(20.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(tokens.subtle)
+                            .child(format_stamp(line.at)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(color)
+                            .whitespace_normal()
+                            .children(prefix.map(|p| {
+                                let muted = matches!(line.kind, StreamKind::Log(_));
+                                div()
+                                    .flex_none()
+                                    .when(muted, |s| s.text_color(tokens.muted))
+                                    .child(p)
+                            }))
+                            .child(line.text.replace(' ', "\u{a0}"))
+                            .h_flex()
+                            .gap_2()
+                            .items_start(),
+                    )
+                    .into_any_element(),
+            );
+        }
+        for line in &run.invalid {
+            stream = stream.child(
+                div()
+                    .text_color(tokens.warn)
+                    .child(format!("unreadable runner line: {line}")),
+            );
+        }
+        section = section
+            .child(heading("Stream".into(), &tokens))
+            .child(stream);
     }
     section
 }

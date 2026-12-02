@@ -4,6 +4,7 @@ mod chrome;
 mod editor;
 mod first_run;
 mod layout;
+mod output;
 mod results;
 mod runs;
 mod sidebar;

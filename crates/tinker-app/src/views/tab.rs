@@ -170,7 +170,9 @@ pub struct Tab {
     /// Editor height when stacked, from its share of the width when the layout flipped.
     stacked_height: Pixels,
     pub results_focus: FocusHandle,
+    pub output_find: Entity<InputState>,
     _edits: Subscription,
+    _find_changes: Subscription,
     _focus: [Subscription; 2],
 }
 
@@ -219,6 +221,8 @@ impl Tab {
             cx.on_focus_in(&results_focus, window, |_, _, cx| cx.notify()),
             cx.on_focus_out(&results_focus, window, |_, _, _, cx| cx.notify()),
         ];
+        let output_find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in output"));
+        let find_changes = cx.subscribe(&output_find, |_, _, _: &InputEvent, cx| cx.notify());
         let mut tab = Self {
             editor,
             runtime,
@@ -249,7 +253,9 @@ impl Tab {
             measured: Rc::default(),
             stacked_height: EDITOR_STACKED_HEIGHT,
             results_focus,
+            output_find,
             _edits: edits,
+            _find_changes: find_changes,
             _focus: focus,
         };
         if open {
@@ -900,6 +906,14 @@ impl Tab {
         {
             cx.write_to_clipboard(ClipboardItem::new_string(table.data.row_json(row)));
         }
+    }
+
+    /// Puts the editor cursor at the start of `line` (1-based) and focuses the editor.
+    pub fn go_to_line(&mut self, line: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let position = Position::new(line.saturating_sub(1), 0);
+        self.editor.update(cx, |editor, cx| {
+            editor.set_cursor_position(position, window, cx);
+        });
     }
 
     pub fn open_in_editor(&self, file: &str, line: u32) {
