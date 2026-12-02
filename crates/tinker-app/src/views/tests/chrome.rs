@@ -2,6 +2,7 @@ use super::*;
 use crate::views::header::{
     MORE_MENU_ID, PALETTE_BUTTON_ID, SEGMENT_CONNECTION_ID, SEGMENT_PHP_ID, WORKER_ID,
 };
+use crate::views::panels::PANEL_ID;
 use crate::views::sidebar::{SIDEBAR_ID, SIDEBAR_NOTICE_ID, SNIPPET_SAVE_GLOBAL_ID};
 use crate::views::tab::WorkerState;
 use tinker_core::storage::ThemeChoice;
@@ -471,4 +472,55 @@ fn the_status_bar_splits_target_and_run_cost(cx: &mut TestAppContext) {
         crate::views::header::title_for(&tab.spec, tab.title.as_deref())
     });
     assert_eq!(title, "laravel");
+}
+
+fn open_from_menu(h: &Harness, cx: &mut TestAppContext, label: &str) {
+    h.click(cx, MORE_MENU_ID);
+    h.with_window(cx, |window, cx| {
+        let item = window.within("popup-menu").find_by_label(label);
+        let id = item.path().last().cloned().unwrap();
+        window.within("popup-menu").click(id, cx);
+    });
+}
+
+#[gpui_kit::test]
+fn projects_connections_and_settings_open_as_dialogs(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.set_code(cx, "<?php\n1");
+    for (label, key, panel) in [
+        ("Projects", "secondary-shift-o", Panel::Projects),
+        ("Connections", "secondary-shift-c", Panel::Connections),
+        ("Settings", "secondary-,", Panel::Settings),
+    ] {
+        open_from_menu(&h, cx, label);
+        assert_eq!(h.read(cx, |w, _| w.panel), Some(panel), "{label}");
+        assert!(h.present(cx, PANEL_ID));
+        assert!(h.with_window(cx, |window, cx| {
+            gpui_kit::component::WindowExt::has_active_dialog(window, cx)
+        }));
+        h.press(cx, "escape");
+        cx.run_until_parked();
+        assert!(!h.present(cx, PANEL_ID));
+        assert_eq!(h.read(cx, |w, _| w.panel), None, "{label}");
+
+        h.set_code(cx, "<?php\n1");
+        h.press(cx, key);
+        assert_eq!(h.read(cx, |w, _| w.panel), Some(panel), "{key}");
+        h.press(cx, "escape");
+        cx.run_until_parked();
+        h.with_window(cx, |_, _| ());
+        assert_eq!(h.read(cx, |w, _| w.panel), None, "{key}");
+        assert!(editor_focused(&h, cx));
+    }
+    for gone in ["History", "Snippets", "Recent projects", "Open project…"] {
+        h.click(cx, MORE_MENU_ID);
+        let found = h.with_window(cx, |window, _| {
+            window
+                .within("popup-menu")
+                .try_find_by_label(gone)
+                .is_some()
+        });
+        assert!(!found, "{gone} still in the menu");
+        h.press(cx, "escape");
+    }
 }

@@ -41,16 +41,11 @@ impl Workspace {
         let theme = cx.theme();
         let mut container = div()
             .id(PANEL_ID)
+            .test_support()
             .v_flex()
-            .size_full()
             .gap_2()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.sidebar)
-            .overflow_y_scroll()
-            .child(div().font_semibold().child(panel.title()));
+            .max_h(px(560.))
+            .overflow_y_scroll();
         if let Some(notice) = &self.notice {
             container = container.child(
                 div()
@@ -71,7 +66,10 @@ impl Workspace {
         let mut list = div().v_flex().gap_1().child(
             Button::new(OPEN_FOLDER_ID)
                 .label("Open folder…")
-                .on_click(cx.listener(|this, _, window, cx| this.prompt_for_project(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close_panel(window, cx);
+                    this.prompt_for_project(window, cx)
+                })),
         );
         let sandbox_current = current.connection.is_local() && current.project.is_none();
         list = list.child(list_row(
@@ -82,6 +80,7 @@ impl Workspace {
             cx,
             cx.listener(|this, event: &ClickEvent, window, cx| {
                 let new_tab = event.modifiers().secondary(cx);
+                this.close_panel(window, cx);
                 this.open_spec(TargetSpec::sandbox(), new_tab, window, cx)
             }),
         ));
@@ -103,6 +102,7 @@ impl Workspace {
                 cx,
                 cx.listener(move |this, event: &ClickEvent, window, cx| {
                     let new_tab = event.modifiers().secondary(cx);
+                    this.close_panel(window, cx);
                     this.open_project(std::path::Path::new(&path), new_tab, window, cx)
                 }),
             ));

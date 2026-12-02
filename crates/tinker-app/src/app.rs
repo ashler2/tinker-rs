@@ -36,7 +36,6 @@ actions!(
         SaveSnippet,
         ShowConnections,
         ShowSettings,
-        ClosePanel,
         CommandPalette,
         ShowShortcuts,
         ThemeSystem,

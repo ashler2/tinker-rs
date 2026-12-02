@@ -5,7 +5,7 @@ use crate::persist::{SavedTab, SavedWorkspace};
 use crate::views::status_bar::status_bar;
 use crate::views::tab::{SessionSlot, Tab, TabEvent};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, StyledExt, Theme};
+use gpui_kit::component::{ActiveTheme, StyledExt, Theme, WindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,7 +15,6 @@ use tinker_core::storage::{HistoryEntry, RecentProject, Settings, Storage, Theme
 use tinker_core::transport::Connection;
 
 pub const KEY_CONTEXT: &str = "Workspace";
-pub const PANEL_CONTEXT: &str = "Panel";
 
 pub const NEW_TAB_ID: &str = "new-tab";
 pub const NEW_TAB_CODE: &str = "<?php\n\n";
@@ -417,11 +416,14 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens, switches or (if already showing) closes a side panel.
+    /// Opens (or, if already showing, closes) the Projects, Connections or Settings dialog.
     pub fn toggle_panel(&mut self, panel: Panel, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel == Some(panel) {
             self.close_panel(window, cx);
             return;
+        }
+        if self.panel.is_some() {
+            window.close_dialog(cx);
         }
         self.panel = Some(panel);
         self.notice = None;
@@ -433,13 +435,39 @@ impl Workspace {
             }
             _ => {}
         }
+        let workspace = cx.entity();
+        let body = cx.new(|cx| PanelDialog {
+            _changes: cx.observe(&workspace, |_, _, cx| cx.notify()),
+            workspace: workspace.clone(),
+            panel,
+        });
+        let this = workspace.downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let this = this.clone();
+            dialog
+                .title(panel.title())
+                .w(px(520.))
+                .child(body.clone())
+                .on_close(move |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.dialog_closed(panel, window, cx));
+                })
+        });
         cx.notify();
     }
 
     pub fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.panel = None;
-        self.focus_editor(window, cx);
-        cx.notify();
+        if let Some(panel) = self.panel {
+            window.close_dialog(cx);
+            self.dialog_closed(panel, window, cx);
+        }
+    }
+
+    fn dialog_closed(&mut self, panel: Panel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel == Some(panel) {
+            self.panel = None;
+            self.focus_editor(window, cx);
+            cx.notify();
+        }
     }
 
     /// Reloads what the open panel lists for the active tab.
@@ -864,14 +892,10 @@ impl Render for Workspace {
         if self.sidebar {
             body = body.child(self.render_sidebar(cx));
         }
-        if let Some(panel) = self.panel {
-            body = body.child(
-                div()
-                    .key_context(PANEL_CONTEXT)
-                    .w(px(320.))
-                    .h_full()
-                    .child(self.render_panel(panel, window, cx)),
-            );
+        if let Some(panel) = self.panel
+            && !window.has_active_dialog(cx)
+        {
+            self.dialog_closed(panel, window, cx);
         }
         body = body.child(div().flex_1().min_w_0().h_full().child(tab.clone()));
         div()
@@ -929,7 +953,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
                 this.toggle_panel(Panel::Settings, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ClosePanel, window, cx| this.close_panel(window, cx)))
             .on_action(
                 cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)),
             )
@@ -959,6 +982,22 @@ impl Render for Workspace {
             .child(body)
             .child(status_bar(tab.read(cx), cx))
             .children(self.render_palette(cx))
+    }
+}
+
+/// A dialog's content, re-rendered whenever the workspace changes.
+struct PanelDialog {
+    workspace: Entity<Workspace>,
+    panel: Panel,
+    _changes: Subscription,
+}
+
+impl Render for PanelDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = self.panel;
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.render_panel(panel, window, cx)
+        })
     }
 }
 
