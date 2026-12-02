@@ -1,6 +1,6 @@
 use super::*;
 use crate::palette::Group;
-use crate::views::palette::{PALETTE_FOOTER_ID, palette_group_id};
+use crate::views::palette::{PALETTE_FOOTER_ID, PALETTE_SCRIM_ID, palette_group_id};
 use tinker_core::storage::HistoryEntry;
 use tinker_core::transport::{Connection, ConnectionKind, Environment};
 
@@ -110,4 +110,16 @@ fn palette_lists_new_commands_with_shortcuts_and_a_footer(cx: &mut TestAppContex
     ] {
         assert!(footer.contains(part), "{footer}");
     }
+}
+
+#[gpui_kit::test]
+fn clicking_the_scrim_closes_the_palette(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.press(cx, "secondary-shift-p");
+    assert!(h.present(cx, PALETTE_SCRIM_ID));
+    h.with_window(cx, |window, cx| {
+        window.click_at(PALETTE_SCRIM_ID, Point::new(px(10.), px(10.)), cx)
+    });
+    assert!(h.read(cx, |w, _| w.palette.is_none()));
+    assert!(!h.present(cx, PALETTE_SCRIM_ID));
 }

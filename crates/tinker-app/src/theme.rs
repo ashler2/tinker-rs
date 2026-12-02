@@ -51,6 +51,8 @@ pub struct Palette {
     pub syn_cls: Hsla,
     pub syn_str: Hsla,
     pub syn_num: Hsla,
+    /// Dims the window behind the palette and dialogs.
+    pub scrim: Hsla,
 }
 
 fn hex(value: u32) -> Hsla {
@@ -94,6 +96,7 @@ impl Palette {
             syn_cls: hex(0xe8c07a),
             syn_str: hex(0x9ad48a),
             syn_num: hex(0x79c0ff),
+            scrim: hsla(0., 0., 0., 0.55),
         }
     }
 
@@ -133,6 +136,13 @@ impl Palette {
             syn_cls: hex(0x8a5a00),
             syn_str: hex(0x1a7f37),
             syn_num: hex(0x0b5cad),
+            scrim: Rgba {
+                r: 20. / 255.,
+                g: 20. / 255.,
+                b: 30. / 255.,
+                a: 0.32,
+            }
+            .into(),
         }
     }
 }
@@ -337,6 +347,7 @@ pub fn apply(choice: ThemeChoice, mono_font_size: f32, window: &mut Window, cx: 
         c.table_head_foreground = p.muted;
         c.table_row_border = p.border;
         theme.highlight_theme = std::sync::Arc::new(highlight_theme(&p));
+        c.overlay = p.scrim;
     });
     cx.set_global(ActiveTokens { choice, palette });
 }

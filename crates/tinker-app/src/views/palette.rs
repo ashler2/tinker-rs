@@ -15,6 +15,7 @@ use tinker_core::transport::{ConnectionKind, Environment};
 pub const PALETTE_ID: &str = "palette";
 pub const PALETTE_EMPTY_ID: &str = "palette-empty";
 pub const PALETTE_FOOTER_ID: &str = "palette-footer";
+pub const PALETTE_SCRIM_ID: &str = "palette-overlay";
 const SHOWN: usize = 50;
 
 pub fn palette_row_id(index: usize) -> ElementId {
@@ -386,7 +387,9 @@ impl Workspace {
 
         Some(
             div()
-                .id("palette-overlay")
+                .id(PALETTE_SCRIM_ID)
+                .test_support()
+                .aria_label("Close the palette")
                 .absolute()
                 .top_0()
                 .left_0()
@@ -396,7 +399,7 @@ impl Workspace {
                 .justify_center()
                 .items_start()
                 .pt(px(72.))
-                .bg(cx.theme().overlay)
+                .bg(tokens.scrim)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
