@@ -843,7 +843,7 @@ impl Render for Workspace {
             window.set_window_title(&title);
             self.window_title = title;
         }
-        let mut body = div().h_flex().flex_1().min_h_0().gap_3().p_3();
+        let mut body = div().h_flex().flex_1().min_h_0();
         if let Some(panel) = self.panel {
             body = body.child(
                 div()

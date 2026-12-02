@@ -9,6 +9,7 @@ pub const UI_TEXT: Pixels = px(13.);
 pub const META_TEXT: Pixels = px(12.);
 pub const HEADER_HEIGHT: Pixels = px(40.);
 pub const STATUS_HEIGHT: Pixels = px(24.);
+pub const PANE_HEADER: Pixels = px(32.);
 pub const HEADER_ICON: Pixels = px(16.);
 pub const ICON: Pixels = px(14.);
 /// Room for the macOS traffic lights in the transparent titlebar.

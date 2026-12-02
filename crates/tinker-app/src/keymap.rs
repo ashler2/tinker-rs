@@ -27,6 +27,12 @@ macro_rules! command {
 
 pub const COMMANDS: &[Command] = &[
     command!("run", "Run code", "secondary-r", Run),
+    command!(
+        "run_selection",
+        "Run selection",
+        "secondary-shift-r",
+        RunSelection
+    ),
     command!("cancel_run", "Cancel run", "secondary-.", CancelRun),
     command!("clear_output", "Clear output", "secondary-k", ClearOutput),
     command!("new_tab", "New tab", "secondary-t", NewTab),
@@ -58,6 +64,18 @@ pub const COMMANDS: &[Command] = &[
         "Recent projects",
         "secondary-shift-o",
         ShowProjects
+    ),
+    command!(
+        "focus_results",
+        "Focus results",
+        "secondary-j",
+        FocusResults
+    ),
+    command!(
+        "toggle_sidebar",
+        "Toggle sidebar",
+        "secondary-b",
+        ToggleSidebar
     ),
     command!("show_history", "History", "secondary-shift-h", ShowHistory),
     command!(
@@ -209,11 +227,35 @@ pub fn bind(cx: &mut App, overrides: &BTreeMap<String, String>) {
         })
         .collect();
     cx.bind_keys(bindings);
-    cx.bind_keys([KeyBinding::new(
-        "escape",
-        ClosePanel,
-        Some(crate::views::workspace::PANEL_CONTEXT),
-    )]);
+    bind_results(cx);
+}
+
+/// Keys that work while the results pane (not one of its inputs) has focus.
+fn bind_results(cx: &mut App) {
+    let predicate = format!("{} && !Input", crate::views::tab::RESULTS_CONTEXT);
+    let context = KeyBindingContextPredicate::parse(&predicate)
+        .ok()
+        .map(Rc::new);
+    let keys: [(&str, Box<dyn Action>); 9] = [
+        ("up", Box::new(ResultsUp)),
+        ("down", Box::new(ResultsDown)),
+        ("left", Box::new(ResultsLeft)),
+        ("right", Box::new(ResultsRight)),
+        ("[", Box::new(PreviousCard)),
+        ("]", Box::new(NextCard)),
+        ("/", Box::new(FocusFilter)),
+        ("escape", Box::new(ResultsEscape)),
+        ("secondary-c", Box::new(CopyRow)),
+    ];
+    let mac = cfg!(target_os = "macos");
+    let bindings: Vec<KeyBinding> = keys
+        .into_iter()
+        .filter_map(|(key, action)| {
+            let key = platform_key(key, mac)?;
+            KeyBinding::load(&key, action, context.clone(), false, None, cx).ok()
+        })
+        .collect();
+    cx.bind_keys(bindings);
 }
 
 #[cfg(test)]

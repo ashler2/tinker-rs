@@ -3,18 +3,24 @@ use crate::completion::provider::{PhpCompletionProvider, SharedIndex, SharedSess
 use crate::completion::{Index, sources};
 use crate::run_state::RunState;
 use crate::table::{Sort, TableData};
+use crate::theme;
 use crate::value_tree::{self, Expansion};
 use crate::views::result::result_panel;
 use futures::StreamExt;
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
+use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{
     Editor, EditorState, Enter, Escape, IndentInline, InputEvent, InputState, OutdentInline,
     Position, highlight_characters,
 };
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{ActiveTheme, StyledExt};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -23,6 +29,7 @@ use std::time::{Duration, Instant};
 use tinker_core::runtime::{
     CancelHandle, Outcome, RunEvent, RunSummary, Runtime, Session, TargetSpec, Timings, WarmState,
 };
+use tinker_core::transport::{ConnectionKind, Environment};
 
 /// What the header's worker indicator shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +152,14 @@ pub struct Tab {
     completion_session: SharedSession,
     completions_built: Option<Instant>,
     completions_task: Option<Task<()>>,
+    pub layout: Layout,
+    split: Entity<ResizableState>,
+    stack: Entity<ResizableState>,
+    /// Width of the tab's area at the last paint.
+    measured: Rc<Cell<Option<Pixels>>>,
+    pub results_focus: FocusHandle,
     _edits: Subscription,
+    _focus: [Subscription; 2],
 }
 
 impl EventEmitter<TabEvent> for Tab {}
@@ -188,6 +202,11 @@ impl Tab {
                 cx.notify();
             }
         });
+        let results_focus = cx.focus_handle();
+        let focus = [
+            cx.on_focus_in(&results_focus, window, |_, _, cx| cx.notify()),
+            cx.on_focus_out(&results_focus, window, |_, _, _, cx| cx.notify()),
+        ];
         let mut tab = Self {
             editor,
             runtime,
@@ -212,7 +231,13 @@ impl Tab {
             completion_session,
             completions_built: None,
             completions_task: None,
+            layout: Layout::default(),
+            split: cx.new(|_| ResizableState::default()),
+            stack: cx.new(|_| ResizableState::default()),
+            measured: Rc::default(),
+            results_focus,
             _edits: edits,
+            _focus: focus,
         };
         if open {
             tab.ensure_open(cx);
@@ -743,91 +768,378 @@ impl Tab {
 pub const RUN_ID: &str = "run";
 pub const CANCEL_ID: &str = "cancel";
 pub const CLEAR_ID: &str = "clear";
+pub const ELAPSED_ID: &str = "elapsed";
+pub const EDITOR_PATH_ID: &str = "editor-path";
+pub const TARGET_CHIP_ID: &str = "target-chip";
+pub const RESULTS_PANE_ID: &str = "results-pane";
+pub const FOCUS_RING_ID: &str = "results-focus-ring";
+pub const RESULTS_CONTEXT: &str = "Results";
+
+/// Default editor width beside the results.
+pub const EDITOR_WIDTH: Pixels = px(520.);
+const EDITOR_MIN_WIDTH: Pixels = px(240.);
+const EDITOR_STACKED_HEIGHT: Pixels = px(220.);
+/// The results pane stacks under the editor below this width...
+pub const STACK_BELOW: Pixels = px(440.);
+/// ...and goes back beside it above this one.
+pub const UNSTACK_ABOVE: Pixels = px(480.);
+
+/// Where the results sit relative to the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Layout {
+    #[default]
+    Side,
+    Stacked,
+}
+
+/// The layout for a results pane `width` wide beside the editor, with hysteresis.
+pub fn next_layout(current: Layout, width: Pixels) -> Layout {
+    match current {
+        Layout::Side if width < STACK_BELOW => Layout::Stacked,
+        Layout::Stacked if width > UNSTACK_ABOVE => Layout::Side,
+        other => other,
+    }
+}
+
+/// The editor header's location: project path, `host:/path`, `/path in container` or
+/// `scratch.php` for the sandbox.
+pub fn location(spec: &TargetSpec) -> String {
+    let connection = &spec.connection;
+    let path = spec
+        .project
+        .as_deref()
+        .or(connection.project_path.as_deref());
+    match (&connection.kind, path) {
+        (ConnectionKind::Local, Some(path)) => crate::views::workspace::path_label(path),
+        (ConnectionKind::Local, None) => "scratch.php".into(),
+        (ConnectionKind::Docker { container, .. }, Some(path)) => format!("{path} in {container}"),
+        (ConnectionKind::Docker { container, .. }, None) => container.clone(),
+        (ConnectionKind::Ssh { host, .. }, Some(path)) => format!("{host}:{path}"),
+        (ConnectionKind::Ssh { host, .. }, None) => host.clone(),
+    }
+}
+
+/// The narrow-mode chip standing in for the header's project/connection/PHP control.
+pub fn target_label(spec: &TargetSpec) -> String {
+    let name = if spec.connection.is_local() {
+        crate::persist::tab_name(spec, None).0
+    } else {
+        spec.connection.name.clone()
+    };
+    match crate::views::header::environment(spec) {
+        Environment::Production => format!("PROD {name}"),
+        _ => name,
+    }
+}
+
+impl Tab {
+    /// Applies a measured results-pane width (beside the editor) to the layout.
+    pub fn set_results_width(&mut self, width: Pixels) {
+        self.layout = next_layout(self.layout, width);
+    }
+
+    fn update_layout(&mut self, cx: &App) {
+        let Some(width) = self.measured.get() else {
+            return;
+        };
+        let editor = self
+            .split
+            .read(cx)
+            .sizes()
+            .first()
+            .copied()
+            .unwrap_or(EDITOR_WIDTH);
+        self.set_results_width(width - editor);
+    }
+
+    fn elapsed(&self) -> String {
+        let elapsed = self.run.started.map(|s| s.elapsed()).unwrap_or_default();
+        format!("{:.1} s", elapsed.as_secs_f64())
+    }
+
+    fn editor_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let tokens = theme::tokens(cx);
+        let location = location(&self.spec);
+        let mut header = div()
+            .h_flex()
+            .h(theme::PANE_HEADER)
+            .flex_none()
+            .gap_2()
+            .px_2()
+            .border_b_1()
+            .border_color(tokens.border)
+            .bg(tokens.bg)
+            .text_size(theme::META_TEXT);
+        if self.layout == Layout::Stacked {
+            header = header.child(target_chip(&self.spec, &tokens));
+        }
+        header = header
+            .child(
+                div()
+                    .id(EDITOR_PATH_ID)
+                    .test_support()
+                    .aria_label(location.clone())
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .truncate()
+                    .text_color(tokens.muted)
+                    .child(location)
+                    .into_any_element(),
+            )
+            .child(div().flex_1());
+        let button = if self.run.is_running() {
+            let elapsed = self.elapsed();
+            header = header.child(
+                div()
+                    .id(ELAPSED_ID)
+                    .test_support()
+                    .aria_label(elapsed.clone())
+                    .flex_none()
+                    .text_color(tokens.muted)
+                    .child(elapsed)
+                    .into_any_element(),
+            );
+            Button::new(CANCEL_ID)
+                .danger()
+                .outline()
+                .small()
+                .icon(IconName::Square)
+                .label(with_key("Stop", "cancel_run", cx))
+                .tooltip("Stop the run")
+                .on_click(cx.listener(|tab, _, _, cx| tab.cancel(cx)))
+        } else {
+            Button::new(RUN_ID)
+                .primary()
+                .small()
+                .icon(IconName::Play)
+                .label(with_key("Run", "run", cx))
+                .tooltip(format!(
+                    "Run the selection {}",
+                    crate::app::shortcut("run_selection", cx)
+                ))
+                .on_click(cx.listener(|tab, _, _, cx| tab.run(cx)))
+        };
+        header.child(button).into_any_element()
+    }
+
+    fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .v_flex()
+            .size_full()
+            .child(self.editor_header(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .v_flex()
+                    .capture_action(cx.listener(|tab, _: &IndentInline, window, cx| {
+                        let accept = Enter {
+                            secondary: false,
+                            shift: false,
+                        };
+                        if tab.route_to_menu(Box::new(accept), window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|tab, _: &OutdentInline, window, cx| {
+                        tab.route_to_menu(Box::new(Escape), window, cx);
+                    }))
+                    .child(
+                        Editor::new(&self.editor)
+                            .text_size(cx.theme().mono_font_size)
+                            .flex_1(),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn results_pane(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let tokens = theme::tokens(cx);
+        let focused = self.results_focus.contains_focused(window, cx);
+        let handle = self.results_focus.clone();
+        div()
+            .id(RESULTS_PANE_ID)
+            .test_support()
+            .aria_label(if focused { "focused" } else { "results" })
+            .key_context(RESULTS_CONTEXT)
+            .track_focus(&self.results_focus)
+            .relative()
+            .v_flex()
+            .size_full()
+            .bg(tokens.bg)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                if !handle.contains_focused(window, cx) {
+                    window.focus(&handle, cx);
+                }
+            })
+            .child(result_panel(self, focused, cx))
+            .when(focused, |s| {
+                s.child(
+                    div()
+                        .id(FOCUS_RING_ID)
+                        .test_support()
+                        .absolute()
+                        .inset_0()
+                        .border_2()
+                        .border_color(tokens.accent_line)
+                        .into_any_element(),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// `Run ⌘R`, or just `Run` when the command is unbound.
+fn with_key(label: &str, command: &str, cx: &App) -> String {
+    let key = crate::app::shortcut(command, cx);
+    if key.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label} {key}")
+    }
+}
+
+fn target_chip(spec: &TargetSpec, tokens: &theme::Palette) -> AnyElement {
+    let env = crate::views::header::environment(spec);
+    let label = target_label(spec);
+    let name = if spec.connection.is_local() {
+        crate::persist::tab_name(spec, None).0
+    } else {
+        spec.connection.name.clone()
+    };
+    let local = spec.connection.is_local();
+    div()
+        .id(TARGET_CHIP_ID)
+        .test_support()
+        .aria_label(label)
+        .h_flex()
+        .h(px(24.))
+        .flex_none()
+        .gap_2()
+        .px_2()
+        .rounded(theme::RADIUS)
+        .bg(tokens.surface_2)
+        .text_color(tokens.fg)
+        .cursor_pointer()
+        .when(env == Environment::Production, |s| {
+            s.child(div().font_semibold().child("PROD"))
+        })
+        .when(env == Environment::Staging, |s| {
+            s.child(div().size(px(7.)).rounded_full().bg(tokens.staging))
+        })
+        .child(div().max_w(px(160.)).truncate().child(name))
+        .child(
+            div()
+                .text_color(tokens.muted)
+                .child(theme::icon(IconName::ChevronDown, px(12.))),
+        )
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(move |_, window, cx| {
+            if local {
+                window.dispatch_action(Box::new(crate::app::ShowProjects), cx);
+            } else {
+                window.dispatch_action(Box::new(crate::app::ShowConnections), cx);
+            }
+        })
+        .into_any_element()
+}
 
 impl Render for Tab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_tables(window, cx);
         self.report_render_time(window);
         self.apply_pending_scroll(cx);
-        let running = self.run.is_running();
-        let mut toolbar = div().h_flex().gap_2();
-        toolbar = if running {
-            toolbar.child(
-                Button::new(CANCEL_ID)
-                    .danger()
-                    .label("Cancel")
-                    .tooltip(format!(
-                        "Stop the run ({})",
-                        crate::app::shortcut("cancel_run", cx)
-                    ))
-                    .on_click(cx.listener(|tab, _, _, cx| tab.cancel(cx))),
-            )
-        } else {
-            toolbar.child(
-                Button::new(RUN_ID)
-                    .primary()
-                    .label("Run")
-                    .tooltip(format!(
-                        "Run the code ({})",
-                        crate::app::shortcut("run", cx)
-                    ))
-                    .on_click(cx.listener(|tab, _, _, cx| tab.run(cx))),
-            )
+        self.update_layout(cx);
+        let editor = self.editor_pane(cx);
+        let results = self.results_pane(window, cx);
+        let body = match self.layout {
+            Layout::Side => h_resizable("split")
+                .with_state(&self.split)
+                .child(
+                    resizable_panel()
+                        .size(EDITOR_WIDTH)
+                        .size_range(EDITOR_MIN_WIDTH..Pixels::MAX)
+                        .fixed()
+                        .child(editor),
+                )
+                .child(resizable_panel().child(results))
+                .into_any_element(),
+            Layout::Stacked => v_resizable("stack")
+                .with_state(&self.stack)
+                .child(
+                    resizable_panel()
+                        .size(EDITOR_STACKED_HEIGHT)
+                        .fixed()
+                        .child(editor),
+                )
+                .child(resizable_panel().child(results))
+                .into_any_element(),
         };
-        toolbar = toolbar.child(
-            Button::new(CLEAR_ID)
-                .ghost()
-                .label("Clear")
-                .tooltip(format!(
-                    "Clear output ({})",
-                    crate::app::shortcut("clear_output", cx)
-                ))
-                .on_click(cx.listener(|tab, _, _, cx| tab.clear(cx))),
-        );
+        let measured = self.measured.clone();
+        div().relative().size_full().child(body).child(
+            canvas(
+                move |bounds, window, _| {
+                    let width = bounds.size.width;
+                    if measured.replace(Some(width)) != Some(width) {
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+    }
+}
 
-        div()
-            .h_flex()
-            .size_full()
-            .gap_2()
-            .child(
-                div()
-                    .v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .v_flex()
-                            .capture_action(cx.listener(|tab, _: &IndentInline, window, cx| {
-                                let accept = Enter {
-                                    secondary: false,
-                                    shift: false,
-                                };
-                                if tab.route_to_menu(Box::new(accept), window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .capture_action(cx.listener(|tab, _: &OutdentInline, window, cx| {
-                                tab.route_to_menu(Box::new(Escape), window, cx);
-                            }))
-                            .child(
-                                Editor::new(&self.editor)
-                                    .text_size(cx.theme().mono_font_size)
-                                    .flex_1(),
-                            ),
-                    )
-                    .child(toolbar),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(result_panel(self, cx)),
-            )
+#[cfg(test)]
+mod tests {
+    use super::{Layout, location, next_layout, target_label};
+    use gpui_kit::px;
+    use tinker_core::runtime::TargetSpec;
+    use tinker_core::transport::{Connection, ConnectionKind, Environment};
+
+    fn connection(kind: ConnectionKind, env: Option<Environment>) -> Connection {
+        Connection {
+            name: "prod-web-1".into(),
+            kind,
+            project_path: Some("/var/www/html".into()),
+            php: None,
+            env,
+            confirm_writes: false,
+        }
+    }
+
+    #[test]
+    fn locations_name_where_the_code_runs() {
+        assert_eq!(location(&TargetSpec::sandbox()), "scratch.php");
+        assert_eq!(location(&TargetSpec::local("/srv/app")), "/srv/app");
+        let docker = ConnectionKind::Docker {
+            container: "shop-php-1".into(),
+            user: None,
+        };
+        let spec = TargetSpec::connection(connection(docker, None));
+        assert_eq!(location(&spec), "/var/www/html in shop-php-1");
+        let ssh = ConnectionKind::Ssh {
+            host: "deploy@host".into(),
+            port: None,
+            batch_mode: true,
+        };
+        let spec = TargetSpec::connection(connection(ssh, Some(Environment::Production)));
+        assert_eq!(location(&spec), "deploy@host:/var/www/html");
+        assert_eq!(target_label(&spec), "PROD prod-web-1");
+    }
+
+    #[test]
+    fn stacking_has_hysteresis() {
+        let mut layout = Layout::Side;
+        layout = next_layout(layout, px(460.));
+        assert_eq!(layout, Layout::Side);
+        layout = next_layout(layout, px(430.));
+        assert_eq!(layout, Layout::Stacked);
+        layout = next_layout(layout, px(460.));
+        assert_eq!(layout, Layout::Stacked);
+        layout = next_layout(layout, px(490.));
+        assert_eq!(layout, Layout::Side);
     }
 }

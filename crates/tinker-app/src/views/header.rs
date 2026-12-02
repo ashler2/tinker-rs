@@ -3,7 +3,7 @@
 use crate::app::*;
 use crate::persist::tab_name;
 use crate::theme::{self, Palette};
-use crate::views::tab::{Tab, WorkerState};
+use crate::views::tab::{Layout, Tab, WorkerState};
 use crate::views::workspace::{NEW_TAB_ID, Panel, Workspace};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt;
@@ -116,7 +116,9 @@ impl Workspace {
             .flex_shrink_0()
             .gap_2()
             .pr_2()
-            .child(self.segmented(tab, &tokens, cx))
+            .when(tab.layout == Layout::Side, |s| {
+                s.child(self.segmented(tab, &tokens, cx))
+            })
             .child(worker_indicator(&tab.worker(), &tokens))
             .child(
                 div()

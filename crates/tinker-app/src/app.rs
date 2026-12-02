@@ -43,6 +43,18 @@ actions!(
         ThemeLight,
         ThemeDark,
         About,
+        FocusResults,
+        ToggleSidebar,
+        RunSelection,
+        ResultsUp,
+        ResultsDown,
+        ResultsLeft,
+        ResultsRight,
+        PreviousCard,
+        NextCard,
+        FocusFilter,
+        CopyRow,
+        ResultsEscape,
     ]
 );
 
@@ -77,6 +89,11 @@ gpui_kit::assets::icon_assets!(
         Package,
         Clock,
         Monitor,
+        Play,
+        Square,
+        Star,
+        PanelLeft,
+        CircleX,
     ]
 );
 
@@ -111,6 +128,11 @@ pub const ICONS: &[IconName] = &[
     IconName::Package,
     IconName::Clock,
     IconName::Monitor,
+    IconName::Play,
+    IconName::Square,
+    IconName::Star,
+    IconName::PanelLeft,
+    IconName::CircleX,
     IconName::CircleAlert,
     IconName::LoaderCircle,
     IconName::Ellipsis,

@@ -1,7 +1,9 @@
 use crate::plain;
-use crate::run_state::{Card, FrameGroup, Status, format_ms, group_frames, short_path};
+use crate::run_state::{Card, FrameGroup, RunState, Status, format_ms, group_frames, short_path};
+use crate::theme::{self, Palette};
 use crate::value_tree::{self, Row};
 use crate::views::tab::{Section, Tab, TableUi};
+use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
@@ -34,49 +36,155 @@ pub fn section_id(section: Section) -> &'static str {
     }
 }
 
-pub fn result_panel(tab: &Tab, cx: &mut Context<Tab>) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let (border, muted) = (theme.border, theme.muted_foreground);
-    let run = &tab.run;
-    let status = run.status_text();
+pub const PROGRESS_ID: &str = "progress-line";
+pub const KEY_STRIP_ID: &str = "key-strip";
 
-    let queries_label = if run.queries.is_empty() {
-        "Queries".to_owned()
-    } else {
-        format!(
-            "Queries {} · {}",
-            run.queries.len(),
-            format_ms(run.query_time_ms())
-        )
+/// The short state word in the results header; empty while idle or running.
+pub fn state_word(run: &RunState) -> &'static str {
+    match run.outcome() {
+        None => "",
+        Some(Outcome::Ok) => "Done",
+        Some(Outcome::Cancelled) => "Cancelled",
+        Some(Outcome::TimedOut) => "Timed out",
+        Some(_) => "Error",
+    }
+}
+
+fn section_tab(
+    tab: &Tab,
+    section: Section,
+    name: &str,
+    badge: Option<(String, Option<Hsla>)>,
+    tokens: &Palette,
+    cx: &mut Context<Tab>,
+) -> AnyElement {
+    let active = tab.view.section == section;
+    let label = match &badge {
+        Some((count, _)) => format!("{name} {count}"),
+        None => name.to_owned(),
     };
-    let section_button = |section: Section, label: String, cx: &mut Context<Tab>| {
-        Button::new(section_id(section))
-            .ghost()
-            .small()
-            .label(label)
-            .selected(tab.view.section == section)
-            .on_click(cx.listener(move |tab, _, _, cx| {
-                tab.view.section = section;
-                cx.notify();
-            }))
+    div()
+        .id(section_id(section))
+        .test_support()
+        .aria_label(label)
+        .relative()
+        .h_flex()
+        .h(theme::PANE_HEADER)
+        .gap_2()
+        .px_2()
+        .text_size(theme::UI_TEXT)
+        .cursor_pointer()
+        .text_color(if active { tokens.fg } else { tokens.muted })
+        .when(active, |s| s.font_medium())
+        .child(name.to_owned())
+        .children(badge.map(|(count, tone)| {
+            let (fg, bg) = match tone {
+                Some(tone) => (tone, tone.opacity(0.13)),
+                None => (tokens.muted, tokens.surface_3),
+            };
+            div()
+                .px_2()
+                .rounded(px(9.))
+                .text_size(theme::META_TEXT)
+                .bg(bg)
+                .text_color(fg)
+                .child(count)
+        }))
+        .when(active, |s| {
+            s.child(
+                div()
+                    .absolute()
+                    .left_2()
+                    .right_2()
+                    .bottom_0()
+                    .h(px(2.))
+                    .bg(tokens.fg),
+            )
+        })
+        .on_click(cx.listener(move |tab, _, _, cx| {
+            tab.view.section = section;
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+fn results_header(tab: &Tab, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElement {
+    let run = &tab.run;
+    let failed = run.error.is_some()
+        || matches!(
+            run.outcome(),
+            Some(Outcome::Failed(_) | Outcome::Exited | Outcome::TimedOut | Outcome::BootFailed)
+        );
+    let results = run.cards.len() + usize::from(failed);
+    let result_badge =
+        (results > 0).then(|| (results.to_string(), failed.then_some(tokens.danger)));
+    let queries_badge = (!run.queries.is_empty()).then(|| (run.queries.len().to_string(), None));
+    let lines = run.output.lines().count() + run.warnings.len();
+    let output_badge = (lines > 0).then(|| (lines.to_string(), None));
+    let word = state_word(run);
+    let status = run.status_text();
+    let state_icon = match word {
+        "Done" => Some((IconName::Check, tokens.ok)),
+        "Error" => Some((IconName::CircleX, tokens.danger)),
+        _ => None,
     };
     let mut header = div()
         .h_flex()
+        .h(theme::PANE_HEADER)
+        .flex_none()
+        .pr_2()
         .gap_1()
-        .px_2()
-        .py_1()
         .border_b_1()
-        .border_color(border)
-        .child(section_button(Section::Result, "Result".into(), cx))
-        .child(section_button(Section::Queries, queries_label, cx))
-        .child(section_button(Section::Output, "Output".into(), cx))
-        .child(div().flex_1());
+        .border_color(tokens.border)
+        .child(section_tab(
+            tab,
+            Section::Result,
+            "Result",
+            result_badge,
+            tokens,
+            cx,
+        ))
+        .child(section_tab(
+            tab,
+            Section::Queries,
+            "Queries",
+            queries_badge,
+            tokens,
+            cx,
+        ))
+        .child(section_tab(
+            tab,
+            Section::Output,
+            "Output",
+            output_badge,
+            tokens,
+            cx,
+        ))
+        .child(div().flex_1())
+        .child(
+            div()
+                .id(STATUS_ID)
+                .test_support()
+                .aria_label(status)
+                .h_flex()
+                .gap_2()
+                .text_size(theme::META_TEXT)
+                .text_color(tokens.fg)
+                .children(state_icon.map(|(icon, color)| {
+                    div()
+                        .text_color(color)
+                        .child(theme::icon(icon, theme::ICON))
+                }))
+                .child(word)
+                .into_any_element(),
+        );
     if tab.view.section == Section::Result {
         header = header.child(
             Button::new(PLAIN_ID)
                 .ghost()
-                .small()
-                .label("Plain text")
+                .xsmall()
+                .icon(IconName::TextAlignStart)
+                .tooltip("Plain text")
                 .selected(tab.view.plain)
                 .on_click(cx.listener(|tab, _, _, cx| {
                     tab.view.plain = !tab.view.plain;
@@ -84,16 +192,107 @@ pub fn result_panel(tab: &Tab, cx: &mut Context<Tab>) -> impl IntoElement + use<
                 })),
         );
     }
-    header = header.child(
-        div()
-            .id(STATUS_ID)
-            .test_support()
-            .aria_label(status.clone())
-            .text_sm()
-            .text_color(muted)
-            .child(status),
-    );
+    header
+        .child(
+            Button::new(crate::views::tab::CLEAR_ID)
+                .ghost()
+                .xsmall()
+                .icon(IconName::Eraser)
+                .tooltip(format!(
+                    "Clear results {}",
+                    crate::app::shortcut("clear_output", cx)
+                ))
+                .on_click(cx.listener(|tab, _, _, cx| tab.clear(cx))),
+        )
+        .into_any_element()
+}
 
+/// The neutral 2 px line under the results header while a run is in flight.
+fn progress_line(tokens: &Palette) -> AnyElement {
+    let bar = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(relative(0.3))
+        .bg(tokens.muted);
+    let bar = if cfg!(test) {
+        bar.left(relative(0.2)).into_any_element()
+    } else {
+        bar.with_animation(
+            "progress",
+            Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+            |bar, delta| bar.left(relative(delta * 1.3 - 0.3)),
+        )
+        .into_any_element()
+    };
+    div()
+        .id(PROGRESS_ID)
+        .test_support()
+        .relative()
+        .h(px(2.))
+        .flex_none()
+        .overflow_hidden()
+        .bg(tokens.surface_3)
+        .child(bar)
+        .into_any_element()
+}
+
+fn key_strip(tokens: &Palette, cx: &App) -> AnyElement {
+    let copy = if cfg!(target_os = "macos") {
+        "⌘C"
+    } else {
+        "Ctrl+C"
+    };
+    let editor = crate::app::shortcut("focus_results", cx);
+    let keys = [
+        ("↑↓", "rows"),
+        ("←→", "columns"),
+        (copy, "copy row"),
+        ("[ ]", "cards"),
+        ("/", "filter"),
+        ("esc", "clear"),
+        (editor.as_str(), "editor"),
+    ];
+    div()
+        .id(KEY_STRIP_ID)
+        .test_support()
+        .h_flex()
+        .flex_none()
+        .gap_4()
+        .px_3()
+        .py_2()
+        .overflow_hidden()
+        .border_t_1()
+        .border_color(tokens.border)
+        .bg(tokens.surface)
+        .text_size(theme::META_TEXT)
+        .text_color(tokens.muted)
+        .children(
+            keys.into_iter()
+                .filter(|(key, _)| !key.is_empty())
+                .map(|(key, what)| {
+                    div()
+                        .h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .child(
+                            div()
+                                .px_1p5()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(tokens.border_strong)
+                                .text_size(px(11.))
+                                .child(key.to_owned()),
+                        )
+                        .child(what)
+                }),
+        )
+        .into_any_element()
+}
+
+pub fn result_panel(tab: &Tab, focused: bool, cx: &mut Context<Tab>) -> impl IntoElement + use<> {
+    let tokens = theme::tokens(cx);
+    let header = results_header(tab, &tokens, cx);
     let body = match tab.view.section {
         Section::Result => result_section(tab, cx),
         Section::Queries => vec![queries_section(tab, cx).into_any_element()],
@@ -107,10 +306,8 @@ pub fn result_panel(tab: &Tab, cx: &mut Context<Tab>) -> impl IntoElement + use<
         .v_flex()
         .flex_1()
         .min_h_0()
-        .border_1()
-        .rounded_md()
-        .border_color(border)
         .child(header)
+        .when(tab.run.is_running(), |s| s.child(progress_line(&tokens)))
         .child(
             div()
                 .id("results-scroll")
@@ -123,6 +320,7 @@ pub fn result_panel(tab: &Tab, cx: &mut Context<Tab>) -> impl IntoElement + use<
                 .gap_2()
                 .children(body),
         )
+        .when(focused, |s| s.child(key_strip(&tokens, cx)))
 }
 
 fn summary_label(tab: &Tab) -> SharedString {
