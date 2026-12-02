@@ -1,4 +1,5 @@
 use crate::app::*;
+use crate::completion::provider::Autocomplete;
 use crate::forms::{ConnectionInput, RemoteKind, SettingsChange};
 use crate::persist::{SavedTab, SavedWorkspace};
 use crate::views::status_bar::status_bar;
@@ -88,6 +89,7 @@ pub struct SettingsForm {
     pub font_size: Entity<InputState>,
     pub run_timeout: Entity<InputState>,
     pub auto_run: bool,
+    pub autocomplete: bool,
     pub errors: Vec<String>,
 }
 
@@ -180,6 +182,7 @@ impl Workspace {
         let settings = runtime.storage().settings();
         Theme::sync_system_appearance(Some(window), cx);
         Theme::global_mut(cx).mono_font_size = px(settings.font_size);
+        cx.set_global(Autocomplete(settings.autocomplete));
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             Theme::sync_system_appearance(Some(window), cx);
             Theme::global_mut(cx).mono_font_size = px(this.settings.font_size);
@@ -718,6 +721,7 @@ impl Workspace {
             font_size: field(input.font_size, "14"),
             run_timeout: field(input.run_timeout, "30"),
             auto_run: input.auto_run,
+            autocomplete: input.autocomplete,
             errors: Vec::new(),
         });
         let runtime = self.runtime.clone();
@@ -753,6 +757,7 @@ impl Workspace {
             font_size: read(&form.font_size),
             run_timeout: read(&form.run_timeout),
             auto_run: form.auto_run,
+            autocomplete: form.autocomplete,
         };
         let storage = self.runtime.storage().clone();
         let project = form.project_php.as_ref().map(|(p, _)| p.clone());
@@ -786,6 +791,7 @@ impl Workspace {
             Err(error) => format!("Could not save settings: {error}"),
         });
         Theme::global_mut(cx).mono_font_size = px(change.settings.font_size);
+        cx.set_global(Autocomplete(change.settings.autocomplete));
         let timeout = Duration::from_secs(change.settings.run_timeout_secs);
         for tab in &self.tabs {
             tab.update(cx, |tab, cx| {

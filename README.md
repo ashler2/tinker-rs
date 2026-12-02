@@ -62,6 +62,7 @@ GUI apps on macOS don't get your shell's `PATH`. Herd's PHP is found by its fixe
 | Cmd+S | Save as snippet (`save_snippet`) |
 | Cmd+Shift+C | Connections (`show_connections`) |
 | Cmd+, | Settings (`show_settings`) |
+| Ctrl+Space | Show completions (`show_completions`) |
 | Cmd+Shift+P | Command palette (`command_palette`) |
 | Esc | Close the side panel or palette |
 
@@ -77,7 +78,7 @@ Override any of them in `settings.json` under `shortcuts`, using gpui key notati
 | Tabs, recent projects, per-project PHP, history | `~/Library/Application Support/tinker-rs` | `~/.local/share/tinker-rs` | `%APPDATA%\tinker-rs` |
 | OPcache file cache | `~/Library/Caches/tinker-rs` | `~/.cache/tinker-rs` | `%LOCALAPPDATA%\tinker-rs` |
 
-`settings.json` keys: `php`, `editor_url` (`{file}`, `{line}`; default PhpStorm), `font_size`, `auto_run`, `run_timeout_secs` (default 30), `max_rows` (rows kept for a top-level list, default 5000; nested lists keep 200), `shortcuts`. Most are also in the Settings panel.
+`settings.json` keys: `php`, `editor_url` (`{file}`, `{line}`; default PhpStorm), `font_size`, `auto_run`, `autocomplete` (suggest while typing, default on), `run_timeout_secs` (default 30), `max_rows` (rows kept for a top-level list, default 5000; nested lists keep 200), `shortcuts`. Most are also in the Settings panel.
 
 ## Snippets
 

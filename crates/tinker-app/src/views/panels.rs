@@ -23,6 +23,7 @@ pub const CONNECTION_SAVE_ID: &str = "connection-save";
 pub const CONNECTION_NEW_ID: &str = "connection-new";
 pub const SETTINGS_SAVE_ID: &str = "settings-save";
 pub const SETTINGS_AUTO_RUN_ID: &str = "settings-auto-run";
+pub const SETTINGS_AUTOCOMPLETE_ID: &str = "settings-autocomplete";
 
 pub fn row_id(kind: &str, index: usize) -> ElementId {
     ElementId::Name(format!("{kind}-{index}").into())
@@ -364,6 +365,20 @@ impl Workspace {
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         if let Some(form) = &mut this.settings_form {
                             form.auto_run = *checked;
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(
+                Checkbox::new(SETTINGS_AUTOCOMPLETE_ID)
+                    .label(format!(
+                        "Suggest completions while typing ({} shows them any time)",
+                        crate::app::shortcut("show_completions", cx)
+                    ))
+                    .checked(form.autocomplete)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        if let Some(form) = &mut this.settings_form {
+                            form.autocomplete = *checked;
                             cx.notify();
                         }
                     })),

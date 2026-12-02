@@ -47,6 +47,8 @@ pub struct Settings {
     pub font_size: f32,
     /// Run automatically while typing (never over SSH).
     pub auto_run: bool,
+    /// Suggest completions while typing (Ctrl+Space works either way).
+    pub autocomplete: bool,
     pub run_timeout_secs: u64,
     /// Rows shown for a top-level list result (applies to newly opened tabs).
     pub max_rows: u32,
@@ -72,6 +74,7 @@ impl Default for Settings {
             editor_url: "phpstorm://open?file={file}&line={line}".into(),
             font_size: 14.0,
             auto_run: false,
+            autocomplete: true,
             run_timeout_secs: 30,
             max_rows: crate::protocol::DEFAULT_MAX_ROWS,
             shortcuts,

@@ -89,9 +89,11 @@ impl CompletionProvider for PhpCompletionProvider {
     }
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, cx: &mut App) -> bool {
-        let mut chars = new_text.chars();
-        let single = chars.next().filter(|_| chars.next().is_none());
-        single.is_some_and(|c| super::context::is_name_char(c) || c == '$') && enabled(cx)
+        !new_text.is_empty()
+            && new_text
+                .chars()
+                .all(|c| super::context::is_name_char(c) || c == '$')
+            && enabled(cx)
     }
 }
 

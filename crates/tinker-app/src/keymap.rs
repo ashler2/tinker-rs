@@ -1,6 +1,7 @@
 //! The app's commands and their default shortcuts, merged with the `shortcuts` setting.
 
 use crate::app::*;
+use gpui_kit::component::input::ShowCompletions;
 use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -78,6 +79,12 @@ pub const COMMANDS: &[Command] = &[
         ShowConnections
     ),
     command!("show_settings", "Settings", "secondary-,", ShowSettings),
+    command!(
+        "show_completions",
+        "Show completions",
+        "ctrl-space",
+        ShowCompletions
+    ),
     command!(
         "command_palette",
         "Command palette",
@@ -162,6 +169,7 @@ pub fn display(key: &str, mac: bool) -> String {
             ("shift", false) => "Shift".to_owned(),
             ("alt", false) => "Alt".to_owned(),
             ("tab", _) => "Tab".to_owned(),
+            ("space", _) => "Space".to_owned(),
             (other, _) => other.to_uppercase(),
         };
         out.push(symbol);
@@ -268,6 +276,7 @@ mod tests {
         assert_eq!(display("cmd-shift-p", true), "⌘⇧P");
         assert_eq!(display("ctrl-,", false), "Ctrl+,");
         assert_eq!(display("ctrl-tab", true), "⌃Tab");
+        assert_eq!(display("ctrl-space", false), "Ctrl+Space");
     }
 
     #[test]
