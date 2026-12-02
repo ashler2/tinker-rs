@@ -70,7 +70,7 @@ Launched from Finder or the Dock, the app reads your login shell's `PATH` once i
 | Cmd+Shift+P | Command palette (`command_palette`) |
 | Esc | Close a dialog or the palette |
 
-With the results focused: Up/Down pick a table row, Left/Right a column, Cmd+C copies the row as JSON, `[` / `]` move between cards, `/` focuses the card's filter and Esc clears it. A key strip at the bottom of the results lists these.
+With the results focused: Up/Down pick a table row, Left/Right a column, Cmd+C copies the row as JSON, `[` / `]` move between cards, `/` focuses the card's filter and Esc clears it (or leaves an expanded card). A key strip at the bottom of the results lists these.
 
 Without a default shortcut (bind them under `shortcuts`): `show_shortcuts`, `theme_system`, `theme_light`, `theme_dark`, `about`.
 
@@ -112,7 +112,7 @@ A connection runs the same code somewhere other than this machine. Nothing is co
 
 ## Headless smoke runs
 
-`--smoke` runs code through the same path as the UI, prints one JSON line (outcome, result tree and text, dumps, queries, output, error, PHP and framework versions, timings) and exits nonzero on errors. Used for verification without a window.
+`--smoke` runs code through the same path as the UI, prints one JSON line (outcome, result tree and text, dumps (without `$hidden` values), queries, output, error, PHP and framework versions, timings) and exits nonzero on errors. Used for verification without a window.
 
 ```bash
 tinker-rs --smoke 'App\Models\User::count()' --project ~/Sites/app [--php php84]
@@ -129,7 +129,7 @@ crates/tinker-app    GPUI (gpui-kit) UI and the `tinker-rs` binary; thin over co
 php/                 the runner, embedded into core; protocol in php/PROTOCOL.md
 ```
 
-PHP starts with a tiny `-r` loader that reads the runner from stdin, boots the project, reports `ready` and waits. Code goes in as one framed message; results come back as NDJSON events (output, dump, query, warning, result, error, done). See `crates/tinker-core/README.md`.
+PHP starts with a tiny `-r` loader that reads the runner from stdin, boots the project, reports `ready` and waits. Code goes in as one framed message; results come back as NDJSON events (output, dump, query, warning, log, result, error, done). See `crates/tinker-core/README.md`.
 
 ## Not yet
 

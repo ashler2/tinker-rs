@@ -86,3 +86,13 @@ Task 2 (panes, split, sidebar, dialogs, focus):
 - The app writes history entries itself (`Tab::record_history`) so they carry `connection` and `env`; core `Session::record_history` is no longer called.
 - Results keys: ←→ highlight a column header (no horizontal scroll to it yet); esc clears the filter only (leaving expand is Task 3). The Plain text toggle stays as an icon in the results header until the Task 3 card headers. Output badge = output lines + warnings.
 - ⇧⌘R runs whole selected lines, padded with blank lines so error lines still match the editor.
+
+Task 3 (results, hidden masking, Output, error card):
+- A container's own tree row is the card header (type badge, class meta), so the body lists its children. Only the selected Tree/Table/Text mode shows its label; the others are icons with tooltips. The header wraps to a second line when the pane is too narrow.
+- The Result card's "line n" is the code's last line when that line starts a statement (the runner sends no line for `result`). The ⌥ copy path uses that line, or the argument of a one-argument `dump()`, else `$value`.
+- Copy row as JSON is a header button shown once a row is selected (and ⌘C), not a per-row hover button: on wide tables the row's right end is scrolled out of view.
+- Hidden values are masked in the app, not left unsent: reveal flips per card for tree, table, Text and copy. `Node::without_hidden()` / `Node::revealed()` (core) are the two views; `--smoke` uses the first.
+- The truncation note sits above the table; the filter count is the filter field's suffix. "+N columns" is measured from the table's horizontal scroll and scrolls one column width per click.
+- The warnings strip counts merged warnings (groups), like the Output tab's "Warnings (n)"; the Output badge is stream lines + groups, amber when there are warnings. Output's find field filters warnings and stream lines; it doesn't highlight.
+- Stream timestamps are local wall-clock time on arrival (`chrono`); stderr lines arrive with the run summary, so they share the finish time.
+- Error card: the code excerpt comes from the editor code, or from the file on disk for local connections only. In App mode vendor frames collapse into one "N vendor frames" row that switches to All. The pin control renders disabled (`pin-{card}`) until Task 4.
