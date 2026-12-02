@@ -27,6 +27,11 @@ pub fn query_id(index: usize) -> ElementId {
     indexed("query", index)
 }
 
+/// A query row's SQL text, which wraps rather than truncating.
+pub fn query_sql_id(index: usize) -> ElementId {
+    indexed("query-sql", index)
+}
+
 pub fn query_slow_id(index: usize) -> ElementId {
     indexed("query-slow", index)
 }
@@ -362,8 +367,10 @@ fn query_row(item: &QueryItem, child: bool, tokens: &Palette, cx: &mut Context<T
         .aria_label(sql.clone())
         .group("query-row")
         .h_flex()
+        .items_start()
         .gap_2()
         .min_h(px(26.))
+        .py(px(5.))
         .pr_2()
         .pl(if child { px(28.) } else { px(8.) })
         .border_l_2()
@@ -380,9 +387,11 @@ fn query_row(item: &QueryItem, child: bool, tokens: &Palette, cx: &mut Context<T
         )
         .child(
             div()
+                .id(query_sql_id(index))
+                .test_support()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .whitespace_normal()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_color(tokens.fg)
                 .child(sql),
@@ -452,8 +461,10 @@ fn group_rows(
         .test_support()
         .aria_label(label)
         .h_flex()
+        .items_start()
         .gap_2()
         .min_h(px(26.))
+        .py(px(5.))
         .pl_2()
         .pr_2()
         .border_l_2()
@@ -475,7 +486,7 @@ fn group_rows(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .whitespace_normal()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_color(tokens.fg)
                 .child(sql),

@@ -282,6 +282,42 @@ fn a_narrow_key_strip_drops_hints_instead_of_clipping(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn a_long_write_query_wraps_with_its_badges_top_right(cx: &mut TestAppContext) {
+    use crate::views::queries::{query_id, query_sql_id, query_write_id};
+    let Some(fixture) = crate::completion::laravel_fixture() else {
+        return;
+    };
+    let Some(h) = open_on(cx, TargetSpec::local(fixture)) else {
+        return;
+    };
+    h.run(
+        cx,
+        "<?php\nApp\\Models\\User::whereKey(0)->update(['name' => str_repeat('nobody ', 40), 'email' => 'none@example.test']);",
+    );
+    let tab = h.tab(cx);
+    tab.update(cx, |tab, cx| {
+        tab.view.section = Section::Queries;
+        cx.notify();
+    });
+    let write = (0..20)
+        .find(|&i| h.present(cx, query_write_id(i)))
+        .expect("a write row");
+    let row = bounds(&h, cx, query_id(write));
+    let sql = bounds(&h, cx, query_sql_id(write));
+    let badge = bounds(&h, cx, query_write_id(write));
+    assert!(h.label(cx, query_id(write)).contains("none@example.test"));
+    assert!(
+        sql.size.height > px(40.),
+        "wraps onto several lines: {sql:?}"
+    );
+    assert!(sql.right() <= badge.left(), "{sql:?} {badge:?}");
+    assert!(
+        badge.top() - row.top() < px(10.),
+        "the badge stays at the top"
+    );
+}
+
 fn resize(h: &Harness, cx: &mut TestAppContext, width: f32) {
     cx.simulate_window_resize(h.window.into(), size(px(width), px(800.)));
     for _ in 0..3 {
