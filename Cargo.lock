@@ -7189,7 +7189,11 @@ name = "tinker-app"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "futures",
  "gpui-kit",
+ "open",
+ "serde_json",
+ "tempfile",
  "tinker-core",
 ]
 

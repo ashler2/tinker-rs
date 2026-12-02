@@ -1,6 +1,8 @@
 mod app;
 mod cli;
-mod state;
+mod plain;
+mod run_state;
+mod value_tree;
 mod views;
 
 use clap::Parser;
@@ -11,7 +13,7 @@ fn main() {
     let cli = cli::Cli::parse();
 
     match cli.smoke {
-        Some(code) => cli::run_smoke(code, cli.project),
-        None => app::run(started),
+        Some(code) => std::process::exit(cli::run_smoke(&code, cli.project.as_deref())),
+        None => app::run(started, cli.project),
     }
 }

@@ -1,2 +1,4 @@
 pub mod result;
+pub mod status_bar;
+pub mod tab;
 pub mod workspace;
