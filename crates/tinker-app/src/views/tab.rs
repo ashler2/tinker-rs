@@ -166,7 +166,9 @@ pub struct Tab {
     split: Entity<ResizableState>,
     stack: Entity<ResizableState>,
     /// Width of the tab's area at the last paint.
-    measured: Rc<Cell<Option<Pixels>>>,
+    measured: Rc<Cell<Option<Size<Pixels>>>>,
+    /// Editor height when stacked, from its share of the width when the layout flipped.
+    stacked_height: Pixels,
     pub results_focus: FocusHandle,
     _edits: Subscription,
     _focus: [Subscription; 2],
@@ -245,6 +247,7 @@ impl Tab {
             split: cx.new(|_| ResizableState::default()),
             stack: cx.new(|_| ResizableState::default()),
             measured: Rc::default(),
+            stacked_height: EDITOR_STACKED_HEIGHT,
             results_focus,
             _edits: edits,
             _focus: focus,
@@ -993,8 +996,8 @@ impl Tab {
         self.layout = next_layout(self.layout, width);
     }
 
-    fn update_layout(&mut self, cx: &App) {
-        let Some(width) = self.measured.get() else {
+    fn update_layout(&mut self, cx: &mut Context<Self>) {
+        let Some(size) = self.measured.get() else {
             return;
         };
         let editor = self
@@ -1004,7 +1007,13 @@ impl Tab {
             .first()
             .copied()
             .unwrap_or(EDITOR_WIDTH);
-        self.set_results_width(width - editor);
+        let before = self.layout;
+        self.set_results_width(size.width - editor);
+        if before == Layout::Side && self.layout == Layout::Stacked {
+            let share = (editor / size.width).clamp(0.25, 0.75);
+            self.stacked_height = (size.height * share).max(px(120.));
+            self.stack = cx.new(|_| ResizableState::default());
+        }
     }
 
     fn elapsed(&self) -> String {
@@ -1240,7 +1249,7 @@ impl Render for Tab {
                 .with_state(&self.stack)
                 .child(
                     resizable_panel()
-                        .size(EDITOR_STACKED_HEIGHT)
+                        .size(self.stacked_height)
                         .fixed()
                         .child(editor),
                 )
@@ -1251,8 +1260,7 @@ impl Render for Tab {
         div().relative().size_full().child(body).child(
             canvas(
                 move |bounds, window, _| {
-                    let width = bounds.size.width;
-                    if measured.replace(Some(width)) != Some(width) {
+                    if measured.replace(Some(bounds.size)) != Some(bounds.size) {
                         window.refresh();
                     }
                 },

@@ -447,6 +447,7 @@ fn more_menu(cx: &App) -> AnyElement {
         .tooltip("More")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
             menu.menu_with_icon("Settings", IconName::Settings, Box::new(ShowSettings))
+                .menu_with_icon("Projects", IconName::Folder, Box::new(ShowProjects))
                 .menu_with_icon("Connections", IconName::Plug, Box::new(ShowConnections))
                 .menu_with_icon(
                     "Keyboard shortcuts",
@@ -476,7 +477,6 @@ fn more_menu(cx: &App) -> AnyElement {
                         )
                     },
                 )
-                .menu_with_icon("Projects", IconName::Folder, Box::new(ShowProjects))
                 .separator()
                 .menu_with_icon("About tinker-rs", IconName::Info, Box::new(About))
         })
