@@ -2,11 +2,13 @@
 //! The editor glue is in [`provider`].
 
 pub mod context;
+pub mod infer;
 pub mod provider;
 pub mod sources;
 
 use context::Site;
 use std::collections::HashSet;
+use tinker_core::protocol::{Member, MemberKind};
 
 /// Most suggestions returned for one request.
 pub const LIMIT: usize = 50;
@@ -19,6 +21,11 @@ pub enum Kind {
     Class,
     Snippet,
     Variable,
+    Method,
+    Property,
+    Column,
+    Relation,
+    Scope,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +33,8 @@ pub struct Item {
     pub label: String,
     pub kind: Kind,
     pub detail: Option<String>,
+    /// Docblock summary.
+    pub doc: Option<String>,
     /// Inserted instead of `label`.
     pub insert: Option<String>,
     /// Fully qualified name of a class.
@@ -44,6 +53,7 @@ impl Item {
             label,
             kind,
             detail: None,
+            doc: None,
             insert: None,
             fqcn: None,
             priority,
@@ -108,6 +118,35 @@ impl Index {
 pub struct Completion {
     pub start: usize,
     pub items: Vec<Item>,
+}
+
+/// Ranked suggestions from a class's members for the `word` typed after `->` / `::`.
+pub fn members(found: &[Member], is_static: bool, word: &str) -> Vec<Item> {
+    let mut items: Vec<Item> = found
+        .iter()
+        .map(|member| {
+            let (kind, priority) = match member.kind {
+                MemberKind::Column => (Kind::Column, 0),
+                MemberKind::Relation => (Kind::Relation, 1),
+                MemberKind::Scope => (Kind::Scope, 1),
+                MemberKind::Property => (Kind::Property, 2),
+                MemberKind::Method => (Kind::Method, 3),
+                MemberKind::Constant => (Kind::Constant, 3),
+            };
+            let mut item = Item::new(kind, &member.name, priority);
+            item.detail = member.detail.clone().filter(|d| !d.is_empty());
+            item.doc = member.doc.clone();
+            let callable = matches!(kind, Kind::Method | Kind::Scope);
+            if callable && item.detail.as_deref().is_some_and(|d| d.starts_with("()")) {
+                item.insert = Some(format!("{}()", member.name));
+            }
+            item
+        })
+        .collect();
+    if is_static {
+        items.push(Item::new(Kind::Keyword, "class", 4).detail("class name"));
+    }
+    rank(&Index::new(items).items, word, Field::Label)
 }
 
 /// Superglobals offered after `$` even before they appear in the code.
@@ -330,6 +369,38 @@ mod tests {
         let many = Index::new((0..200).map(|i| Item::new(Kind::Function, format!("fn_{i}"), 2)));
         assert_eq!(complete(&many, "fn", 2, false).unwrap().items.len(), LIMIT);
         assert_eq!(complete(&many, "f9", 2, false).unwrap().items.len(), 38);
+    }
+
+    #[test]
+    fn members_rank_columns_first_and_call_empty_methods() {
+        let member = |name: &str, kind, detail: &str| Member {
+            name: name.into(),
+            kind,
+            detail: Some(detail.into()),
+            doc: None,
+            is_static: false,
+        };
+        let found = [
+            member("email", MemberKind::Column, "varchar"),
+            member("emailVerified", MemberKind::Method, "(): bool"),
+            member("save", MemberKind::Method, "(array $options = []): bool"),
+            member("posts", MemberKind::Relation, "HasMany"),
+        ];
+        let items = members(&found, false, "em");
+        assert_eq!(items[0].kind, Kind::Column);
+        assert_eq!(items[1].insert_text(), "emailVerified()");
+        assert!(
+            members(&found, false, "")
+                .iter()
+                .all(|i| i.label != "class")
+        );
+        let save = members(&found, true, "sa");
+        assert_eq!(save[0].insert_text(), "save");
+        assert!(
+            members(&found, true, "cla")
+                .iter()
+                .any(|i| i.label == "class")
+        );
     }
 
     #[test]

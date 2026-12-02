@@ -1,4 +1,4 @@
-use crate::completion::provider::{PhpCompletionProvider, SharedIndex};
+use crate::completion::provider::{PhpCompletionProvider, SharedIndex, SharedSession};
 use crate::completion::{Index, sources};
 use crate::run_state::RunState;
 use crate::table::{Sort, TableData};
@@ -116,6 +116,7 @@ pub struct Tab {
     /// When Run was pressed, until the results have been painted (for `TINKER_RS_TIMING`).
     run_pressed: Option<std::time::Instant>,
     pub completions: SharedIndex,
+    completion_session: SharedSession,
     completions_built: Option<Instant>,
     completions_task: Option<Task<()>>,
     _edits: Subscription,
@@ -135,6 +136,7 @@ impl Tab {
     ) -> Self {
         let completions: SharedIndex =
             Rc::new(RefCell::new(Arc::new(Index::new(sources::keywords()))));
+        let completion_session = SharedSession::default();
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx)
                 .language("php")
@@ -142,8 +144,12 @@ impl Tab {
             let lsp = editor.lsp_mut();
             lsp.completion_provider = Some(Rc::new(PhpCompletionProvider {
                 index: completions.clone(),
+                session: completion_session.clone(),
             }));
-            lsp.set_completion_highlighter(Rc::new(highlight_characters));
+            // After `->`/`::` the menu's query starts with the operator.
+            lsp.set_completion_highlighter(Rc::new(|query, item| {
+                highlight_characters(query.trim_start_matches(['-', '>', ':', '?']), item)
+            }));
             editor
         });
         let edits = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
@@ -172,6 +178,7 @@ impl Tab {
             ticker: None,
             run_pressed: None,
             completions,
+            completion_session,
             completions_built: None,
             completions_task: None,
             _edits: edits,
@@ -216,6 +223,7 @@ impl Tab {
         self.run = RunState::default();
         self.view.reset();
         self.session = SessionSlot::Closed;
+        *self.completion_session.borrow_mut() = None;
         self.ensure_open(cx);
     }
 
@@ -258,6 +266,7 @@ impl Tab {
             Ok(session) => {
                 let session = Arc::new(session);
                 self.session = SessionSlot::Open(session.clone());
+                *self.completion_session.borrow_mut() = Some(session.clone());
                 self.watch_warm(cx);
                 self.refresh_completions(cx);
                 if let Some(code) = self.pending.take() {

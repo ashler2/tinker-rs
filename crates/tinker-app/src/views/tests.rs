@@ -930,6 +930,83 @@ fn project_classes_are_suggested_with_their_namespace(cx: &mut TestAppContext) {
         items[0],
         ("User".to_owned(), Some("App\\Models\\User".to_owned()))
     );
-    type_text(&h, cx, "r::");
-    assert_eq!(completions(&h, cx), None, "members are phase 2");
+}
+
+/// Types `text` and waits for the member menu that PHP fills.
+fn member_completions(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    text: &str,
+) -> Vec<(String, Option<String>)> {
+    h.set_code(cx, "");
+    type_text(h, cx, text);
+    let mut items = None;
+    h.wait_until(cx, |cx| {
+        items = completions(h, cx);
+        items.is_some()
+    });
+    items.expect("member menu open")
+}
+
+fn laravel_harness(cx: &mut TestAppContext) -> Option<Harness> {
+    let fixture = crate::completion::laravel_fixture()?;
+    let h = open_on(cx, TargetSpec::local(fixture))?;
+    wait_for_index(&h, cx);
+    Some(h)
+}
+
+#[gpui_kit::test]
+fn model_statics_offer_builder_methods(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let items = member_completions(&h, cx, "User::");
+    for name in ["where", "find", "query"] {
+        assert!(
+            items.iter().any(|(label, _)| label == name),
+            "{name}: {items:?}"
+        );
+    }
+    type_text(&h, cx, "fir");
+    let items = completions(&h, cx).expect("menu still open");
+    assert_eq!(items[0].0, "first");
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "User::first");
+}
+
+#[gpui_kit::test]
+fn model_instances_offer_columns_with_their_type(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let items = member_completions(&h, cx, "$u = User::first();\n$u->");
+    let email = items
+        .iter()
+        .find(|(label, _)| label == "email")
+        .expect("email");
+    assert!(email.1.as_deref().unwrap().contains("varchar"), "{email:?}");
+    assert!(
+        items.iter().all(|(label, _)| label != "where"),
+        "no statics"
+    );
+}
+
+#[gpui_kit::test]
+fn facades_offer_their_root_methods(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let items = member_completions(&h, cx, "DB::");
+    assert!(items.iter().any(|(label, _)| label == "table"), "{items:?}");
+    type_text(&h, cx, "sel");
+    let items = completions(&h, cx).expect("menu still open");
+    assert_eq!(items[0].0, "select");
+}
+
+#[gpui_kit::test]
+fn unknown_receivers_suggest_nothing(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "$x->");
+    for _ in 0..5 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(completions(&h, cx), None);
 }
