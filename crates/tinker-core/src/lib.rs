@@ -1,7 +1,7 @@
 //! Code running engine for tinker-rs. No UI dependencies.
 //!
-//! For now this only holds a stub runner so the app and `--smoke` mode have
-//! something to call; the real PHP runner replaces [`run_stub`].
+//! Start at [`runtime::Runtime`]; see `README.md` in this crate. [`run_stub`] remains only until
+//! the app is wired to the runtime.
 
 pub mod detect;
 pub mod php;
