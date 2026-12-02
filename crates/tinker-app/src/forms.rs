@@ -179,6 +179,7 @@ pub fn build_connection(
         kind,
         project_path: optional(&input.project_path),
         php: optional(&input.php),
+        env: None,
     };
     connection.transport().map_err(|e| {
         let what = match input.kind {

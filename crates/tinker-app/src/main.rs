@@ -9,6 +9,7 @@ mod persist;
 mod plain;
 mod run_state;
 mod table;
+mod theme;
 mod value_tree;
 mod views;
 

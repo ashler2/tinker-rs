@@ -1,0 +1,317 @@
+use super::*;
+
+fn completions(h: &Harness, cx: &mut TestAppContext) -> Option<Vec<(String, Option<String>)>> {
+    let tab = h.tab(cx);
+    h.with_window(cx, |_, cx| {
+        let menu = tab.read(cx).editor.read(cx).completion_menu_state();
+        menu.open.then(|| {
+            menu.items
+                .iter()
+                .map(|i| (i.label.clone(), i.detail.clone()))
+                .collect()
+        })
+    })
+}
+
+/// Waits for the tab's session and its full completion index.
+fn wait_for_index(h: &Harness, cx: &mut TestAppContext) {
+    let tab = h.tab(cx);
+    h.wait_until(cx, |cx| {
+        tab.read_with(cx, |tab, _| tab.completions.borrow().len() > 1000)
+    });
+}
+
+fn type_text(h: &Harness, cx: &mut TestAppContext, text: &str) {
+    for c in text.chars() {
+        h.with_window(cx, |window, cx| window.input(&c.to_string(), cx));
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn typing_suggests_built_in_functions_and_enter_accepts(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "a");
+    assert_eq!(completions(&h, cx), None, "one letter is not enough");
+    type_text(&h, cx, "rr");
+    let items = completions(&h, cx).expect("menu open");
+    assert!(
+        items.iter().any(|(label, _)| label == "array_map"),
+        "{items:?}"
+    );
+    let (first, _) = items[0].clone();
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), first);
+    assert_eq!(completions(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn ctrl_space_opens_completions_and_respects_the_setting(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    cx.update(|cx| cx.set_global(crate::completion::provider::Autocomplete(false)));
+    type_text(&h, cx, "<?php\nstr_rep");
+    assert_eq!(completions(&h, cx), None, "typing doesn't suggest when off");
+    h.press(cx, "ctrl-space");
+    cx.run_until_parked();
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(items[0].0, "str_repeat");
+    assert!(
+        items[0]
+            .1
+            .as_deref()
+            .unwrap()
+            .starts_with("str_repeat(string $string")
+    );
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "<?php\nstr_repeat");
+}
+
+#[gpui_kit::test]
+fn project_classes_are_suggested_with_their_namespace(cx: &mut TestAppContext) {
+    let Some(fixture) = crate::completion::laravel_fixture() else {
+        return;
+    };
+    let Some(h) = open_on(cx, TargetSpec::local(fixture)) else {
+        return;
+    };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "Use");
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(
+        items[0],
+        ("User".to_owned(), Some("App\\Models\\User".to_owned()))
+    );
+}
+
+/// Types `text` and waits for the member menu that PHP fills.
+fn member_completions(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    text: &str,
+) -> Vec<(String, Option<String>)> {
+    h.set_code(cx, "");
+    type_text(h, cx, text);
+    let mut items = None;
+    h.wait_until(cx, |cx| {
+        items = completions(h, cx);
+        items.is_some()
+    });
+    items.expect("member menu open")
+}
+
+fn laravel_harness(cx: &mut TestAppContext) -> Option<Harness> {
+    let fixture = crate::completion::laravel_fixture()?;
+    let h = open_on(cx, TargetSpec::local(fixture))?;
+    wait_for_index(&h, cx);
+    Some(h)
+}
+
+#[gpui_kit::test]
+fn model_statics_offer_builder_methods(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let items = member_completions(&h, cx, "User::");
+    for name in ["where", "find", "query"] {
+        assert!(
+            items.iter().any(|(label, _)| label == name),
+            "{name}: {items:?}"
+        );
+    }
+    type_text(&h, cx, "fir");
+    let items = completions(&h, cx).expect("menu still open");
+    assert_eq!(items[0].0, "first");
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "User::first");
+}
+
+#[gpui_kit::test]
+fn model_instances_offer_columns_with_their_type(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let items = member_completions(&h, cx, "$u = User::first();\n$u->");
+    let email = items
+        .iter()
+        .find(|(label, _)| label == "email")
+        .expect("email");
+    assert!(email.1.as_deref().unwrap().contains("varchar"), "{email:?}");
+    assert!(
+        items.iter().all(|(label, _)| label != "where"),
+        "no statics"
+    );
+}
+
+#[gpui_kit::test]
+fn facades_offer_their_root_methods(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let items = member_completions(&h, cx, "DB::");
+    assert!(items.iter().any(|(label, _)| label == "table"), "{items:?}");
+    type_text(&h, cx, "sel");
+    let items = completions(&h, cx).expect("menu still open");
+    assert_eq!(items[0].0, "select");
+}
+
+#[gpui_kit::test]
+fn unknown_receivers_suggest_nothing(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "$x->");
+    for _ in 0..5 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(completions(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn tab_accepts_the_highlighted_completion(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "array_ma");
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(items[0].0, "array_map");
+    h.press(cx, "tab");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "array_map");
+    assert_eq!(completions(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn tab_without_a_menu_indents(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    h.press(cx, "tab");
+    cx.run_until_parked();
+    let code = h.code(cx);
+    assert!(!code.is_empty() && code.trim().is_empty(), "{code:?}");
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_menu_and_shift_tab_outdents(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "arr");
+    assert!(completions(&h, cx).is_some());
+    h.press(cx, "escape");
+    cx.run_until_parked();
+    assert_eq!(completions(&h, cx), None);
+    assert_eq!(h.code(cx), "arr");
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "arr\n");
+    type_text(&h, cx, "  arr");
+    assert!(completions(&h, cx).is_some());
+    h.press(cx, "shift-tab");
+    cx.run_until_parked();
+    assert_eq!(completions(&h, cx), None);
+    assert_eq!(h.code(cx), "arr\narr");
+}
+
+#[gpui_kit::test]
+fn tab_and_enter_accept_members(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    member_completions(&h, cx, "User::fi");
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(items[0].0, "find");
+    h.press(cx, "tab");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "User::find");
+
+    member_completions(&h, cx, "$u = User::first();\n$u->ema");
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "$u = User::first();\n$u->email");
+}
+
+/// Sets `code`, puts the caret at `line`/`column`, asks for hover and waits for its markdown.
+fn hover_at(h: &Harness, cx: &mut TestAppContext, code: &str, line: u32, column: u32) -> String {
+    h.set_code(cx, code);
+    let editor = h.tab(cx).read_with(cx, |tab, _| tab.editor.clone());
+    h.with_window(cx, |window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_cursor_position(
+                gpui_kit::component::input::Position::new(line, column),
+                window,
+                cx,
+            );
+            editor.show_hover(window, cx);
+        })
+    });
+    let mut text = None;
+    h.wait_until(cx, |cx| {
+        text = editor.read_with(cx, |editor, _| {
+            editor
+                .hover_popover()
+                .map(|popover| match &popover.hover.contents {
+                    lsp_types::HoverContents::Markup(markup) => markup.value.clone(),
+                    other => panic!("{other:?}"),
+                })
+        });
+        text.is_some()
+    });
+    text.unwrap()
+}
+
+#[gpui_kit::test]
+fn hovering_a_built_in_function_shows_its_signature(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    let text = hover_at(&h, cx, "array_map(null, [1]);", 0, 3);
+    assert!(
+        text.starts_with("```php\nfunction array_map(?callable $callback, array $array"),
+        "{text}"
+    );
+}
+
+#[gpui_kit::test]
+fn hovering_a_model_method_shows_its_signature(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    let text = hover_at(&h, cx, "User::find(1);", 0, 8);
+    assert!(text.contains("::find("), "{text}");
+    let text = hover_at(&h, cx, "$u = User::first();\n$u->email;", 1, 6);
+    assert!(text.contains("->email: varchar"), "{text}");
+    let text = hover_at(&h, cx, "DB::table('users');", 0, 6);
+    assert!(text.contains("::table("), "{text}");
+    let text = hover_at(&h, cx, "User::find(1);", 0, 2);
+    assert!(text.contains("class App\\Models\\User"), "{text}");
+    let text = hover_at(&h, cx, "collect([]);", 0, 2);
+    assert!(text.starts_with("```php\nfunction collect("), "{text}");
+    assert!(text.ends_with("_Laravel helper_"), "{text}");
+    assert!(text.contains("collection"), "{text}");
+}
+
+#[gpui_kit::test]
+fn hovering_a_documented_method_shows_its_docblock(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("vendor")).unwrap();
+    std::fs::write(
+        dir.path().join("vendor/autoload.php"),
+        "<?php require __DIR__.'/../Box.php';",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Box.php"),
+        "<?php\n/** A box. */\nclass Box {\n  /**\n   * Adds one item.\n   *\n   * Then counts.\n   */\n  public function add(int $n = 1): static { return $this; }\n}",
+    )
+    .unwrap();
+    let Some(h) = open_on(cx, TargetSpec::local(canonical_project(dir.path()))) else {
+        return;
+    };
+    wait_for_index(&h, cx);
+    let text = hover_at(&h, cx, "$b = new Box;\n$b->add();", 1, 5);
+    assert_eq!(
+        text,
+        "```php\nBox->add(int $n = 1): static\n```\n\nAdds one item.\n\nThen counts."
+    );
+    let text = hover_at(&h, cx, "$b = new Box;", 0, 10);
+    assert_eq!(text, "```php\nclass Box\n```\n\nA box.");
+}

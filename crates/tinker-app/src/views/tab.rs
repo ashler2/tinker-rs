@@ -24,6 +24,28 @@ use tinker_core::runtime::{
     CancelHandle, Outcome, RunEvent, RunSummary, Runtime, Session, TargetSpec, Timings, WarmState,
 };
 
+/// What the header's worker indicator shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerState {
+    Connecting,
+    Warming,
+    Ready,
+    Running,
+    Failed(String),
+}
+
+impl WorkerState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            WorkerState::Connecting => "connecting",
+            WorkerState::Warming => "warming",
+            WorkerState::Ready => "ready",
+            WorkerState::Running => "running",
+            WorkerState::Failed(_) => "worker failed",
+        }
+    }
+}
+
 pub enum SessionSlot {
     /// Not started yet (an inactive restored tab).
     Closed,
@@ -105,7 +127,8 @@ pub struct Tab {
     pub timeout: Option<Duration>,
     baseline: String,
     pub session: SessionSlot,
-    pub warm: WarmState,
+    /// The session's warm worker, as last reported by [`Session::watch_worker`].
+    warm: WarmState,
     pub run: RunState,
     pub view: ResultView,
     ran_code: String,
@@ -114,6 +137,7 @@ pub struct Tab {
     pending: Option<String>,
     run_task: Option<Task<()>>,
     open_task: Option<Task<()>>,
+    worker_task: Option<Task<()>>,
     ticker: Option<Task<()>>,
     /// When Run was pressed, until the results have been painted (for `TINKER_RS_TIMING`).
     run_pressed: Option<std::time::Instant>,
@@ -181,6 +205,7 @@ impl Tab {
             pending: None,
             run_task: None,
             open_task: None,
+            worker_task: None,
             ticker: None,
             run_pressed: None,
             completions,
@@ -229,6 +254,7 @@ impl Tab {
         self.run = RunState::default();
         self.view.reset();
         self.session = SessionSlot::Closed;
+        self.worker_task = None;
         *self.completion_session.borrow_mut() = None;
         self.ensure_open(cx);
     }
@@ -240,10 +266,6 @@ impl Tab {
     /// Edited since it was loaded or last run.
     pub fn is_dirty(&self, cx: &App) -> bool {
         self.editor.read(cx).value().as_ref() != self.baseline
-    }
-
-    pub fn name(&self) -> String {
-        crate::persist::tab_name(&self.spec, self.title.as_deref())
     }
 
     pub fn set_code(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -273,7 +295,7 @@ impl Tab {
                 let session = Arc::new(session);
                 self.session = SessionSlot::Open(session.clone());
                 *self.completion_session.borrow_mut() = Some(session.clone());
-                self.watch_warm(cx);
+                self.watch_worker(cx);
                 self.refresh_completions(cx);
                 if let Some(code) = self.pending.take() {
                     self.start(session, code, cx);
@@ -436,7 +458,6 @@ impl Tab {
         self.cancel = Some(session.run_with(&code, timeout, move |event| {
             let _ = tx.unbounded_send(event);
         }));
-        self.warm = WarmState::Booting;
         self.run_task = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 let mut batch = vec![event];
@@ -477,7 +498,6 @@ impl Tab {
         }
         if !self.run.is_running() {
             self.set_diagnostics(cx);
-            self.watch_warm(cx);
         }
         cx.notify();
     }
@@ -503,23 +523,53 @@ impl Tab {
         cx.notify();
     }
 
-    fn watch_warm(&mut self, cx: &mut Context<Self>) {
+    /// Follows the session's warm worker until the session is replaced.
+    fn watch_worker(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session().cloned() else {
             return;
         };
         self.warm = session.warm_state();
-        let waiting =
-            cx.background_spawn(async move { session.wait_until_warm(Duration::from_secs(120)) });
-        cx.spawn(async move |this, cx| {
-            let warm = waiting.await;
-            let _ = this.update(cx, |tab, cx| {
-                if !tab.run.is_running() {
-                    tab.warm = warm;
-                    cx.notify();
+        let (tx, mut states) = futures::channel::mpsc::unbounded();
+        session.watch_worker(move |state| {
+            let _ = tx.unbounded_send(state);
+        });
+        let watched = Arc::downgrade(&session);
+        self.worker_task = Some(cx.spawn(async move |this, cx| {
+            while let Some(state) = states.next().await {
+                let updated = this.update(cx, |tab, cx| {
+                    let current = tab.session().map(Arc::downgrade);
+                    if current.is_some_and(|s| s.ptr_eq(&watched)) {
+                        tab.warm = state;
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
                 }
-            });
-        })
-        .detach();
+            }
+        }));
+    }
+
+    #[cfg(test)]
+    pub fn warm(&self) -> &WarmState {
+        &self.warm
+    }
+
+    /// The header's worker indicator: session state, then running, then the warm worker.
+    pub fn worker(&self) -> WorkerState {
+        match &self.session {
+            SessionSlot::Closed | SessionSlot::Opening if self.spec.connection.is_local() => {
+                WorkerState::Warming
+            }
+            SessionSlot::Closed | SessionSlot::Opening => WorkerState::Connecting,
+            SessionSlot::Failed(reason) => WorkerState::Failed(reason.clone()),
+            SessionSlot::Open(_) if self.run.is_running() => WorkerState::Running,
+            SessionSlot::Open(_) => match &self.warm {
+                WarmState::Booting => WorkerState::Warming,
+                WarmState::Ready { .. } | WarmState::Idle => WorkerState::Ready,
+                WarmState::Failed(reason) => WorkerState::Failed(reason.clone()),
+            },
+        }
     }
 
     /// Marks the error and warning lines in the editor.

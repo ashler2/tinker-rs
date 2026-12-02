@@ -91,6 +91,11 @@ pub const COMMANDS: &[Command] = &[
         "secondary-shift-p",
         CommandPalette
     ),
+    command!("show_shortcuts", "Keyboard shortcuts", "", ShowShortcuts),
+    command!("theme_system", "Theme: follow the system", "", ThemeSystem),
+    command!("theme_light", "Theme: light", "", ThemeLight),
+    command!("theme_dark", "Theme: dark", "", ThemeDark),
+    command!("about", "About tinker-rs", "", About),
 ];
 
 pub fn command(name: &str) -> Option<&'static Command> {

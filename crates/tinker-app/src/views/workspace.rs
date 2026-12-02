@@ -4,17 +4,14 @@ use crate::forms::{ConnectionInput, RemoteKind, SettingsChange};
 use crate::persist::{SavedTab, SavedWorkspace};
 use crate::views::status_bar::status_bar;
 use crate::views::tab::{SessionSlot, Tab, TabEvent};
-use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme, StyledExt, Theme};
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tinker_core::runtime::{Runtime, TargetSpec, canonical_project};
 use tinker_core::snippets::{Snippet, SnippetScope};
-use tinker_core::storage::{HistoryEntry, RecentProject, Settings, Storage};
+use tinker_core::storage::{HistoryEntry, RecentProject, Settings, Storage, ThemeChoice};
 use tinker_core::transport::Connection;
 
 pub const KEY_CONTEXT: &str = "Workspace";
@@ -24,14 +21,6 @@ pub const NEW_TAB_ID: &str = "new-tab";
 pub const NEW_TAB_CODE: &str = "<?php\n\n";
 const SAVE_DELAY: Duration = Duration::from_millis(800);
 const AUTO_RUN_DELAY: Duration = Duration::from_millis(600);
-
-pub fn tab_id(index: usize) -> ElementId {
-    ElementId::Name(format!("tab-{index}").into())
-}
-
-pub fn tab_close_id(index: usize) -> ElementId {
-    ElementId::Name(format!("tab-close-{index}").into())
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -43,14 +32,6 @@ pub enum Panel {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 5] = [
-        Panel::Projects,
-        Panel::History,
-        Panel::Snippets,
-        Panel::Connections,
-        Panel::Settings,
-    ];
-
     pub fn title(self) -> &'static str {
         match self {
             Panel::Projects => "Projects",
@@ -58,26 +39,6 @@ impl Panel {
             Panel::Snippets => "Snippets",
             Panel::Connections => "Connections",
             Panel::Settings => "Settings",
-        }
-    }
-
-    pub fn button_id(self) -> &'static str {
-        match self {
-            Panel::Projects => "show-projects",
-            Panel::History => "show-history",
-            Panel::Snippets => "show-snippets",
-            Panel::Connections => "show-connections",
-            Panel::Settings => "show-settings",
-        }
-    }
-
-    fn command(self) -> &'static str {
-        match self {
-            Panel::Projects => "show_projects",
-            Panel::History => "show_history",
-            Panel::Snippets => "show_snippets",
-            Panel::Connections => "show_connections",
-            Panel::Settings => "show_settings",
         }
     }
 }
@@ -129,6 +90,7 @@ pub struct Workspace {
     pub connection_form: Option<ConnectionForm>,
     pub palette: Option<crate::views::palette::PaletteState>,
     focus: FocusHandle,
+    window_title: String,
     save_task: Option<Task<()>>,
     auto_run_task: Option<Task<()>>,
     _quit: Subscription,
@@ -181,12 +143,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = runtime.storage().settings();
-        Theme::sync_system_appearance(Some(window), cx);
-        Theme::global_mut(cx).mono_font_size = px(settings.font_size);
+        crate::theme::apply(settings.theme, settings.font_size, window, cx);
         cx.set_global(Autocomplete(settings.autocomplete));
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
-            Theme::sync_system_appearance(Some(window), cx);
-            Theme::global_mut(cx).mono_font_size = px(this.settings.font_size);
+            crate::theme::apply(this.settings.theme, this.settings.font_size, window, cx);
         });
         let quit = cx.on_app_quit(|this, cx| {
             this.save_now(cx);
@@ -209,6 +169,7 @@ impl Workspace {
             connection_form: None,
             palette: None,
             focus: cx.focus_handle(),
+            window_title: String::new(),
             save_task: None,
             auto_run_task: None,
             _quit: quit,
@@ -636,9 +597,10 @@ impl Workspace {
             .map(|(_, c)| c.clone())
             .collect();
         match crate::forms::build_connection(&input, &others) {
-            Ok(connection) => {
+            Ok(mut connection) => {
                 let mut all = self.connections.clone();
                 let old = form.editing.and_then(|i| all.get(i).cloned());
+                connection.env = old.as_ref().and_then(|old| old.env);
                 match form.editing {
                     Some(i) if i < all.len() => all[i] = connection.clone(),
                     _ => all.push(connection.clone()),
@@ -778,6 +740,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Switches between following the OS, light and dark, and saves the choice.
+    pub fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = self.runtime.storage().settings();
+        self.settings.theme = choice;
+        if let Err(error) = self.runtime.storage().save_settings(&self.settings) {
+            self.notice = Some(format!("Could not save settings: {error}"));
+        }
+        crate::theme::apply(choice, self.settings.font_size, window, cx);
+        cx.notify();
+    }
+
     fn apply_settings(
         &mut self,
         change: SettingsChange,
@@ -856,111 +829,17 @@ pub fn path_label(path: &str) -> String {
     }
 }
 
-impl Workspace {
-    fn tab_strip(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let mut strip = div()
-            .h_flex()
-            .gap_1()
-            .px_2()
-            .pt_2()
-            .border_b_1()
-            .border_color(theme.border);
-        for (index, tab) in self.tabs.iter().enumerate() {
-            let tab = tab.read(cx);
-            let marker = if tab.run.is_running() {
-                " ▶"
-            } else if tab.is_dirty(cx) {
-                " •"
-            } else {
-                ""
-            };
-            let label = format!("{}{marker}", tab.name());
-            let active = index == self.active;
-            let close = div()
-                .id(tab_close_id(index))
-                .test_support()
-                .aria_label(format!("Close {}", tab.name()))
-                .px_1()
-                .rounded_sm()
-                .text_color(theme.muted_foreground)
-                .hover(|s| s.bg(theme.secondary_hover))
-                .child("×")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.close_tab(index, window, cx);
-                }))
-                .into_any_element();
-            let item = div()
-                .id(tab_id(index))
-                .test_support()
-                .aria_label(label.clone())
-                .h_flex()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .rounded_t_md()
-                .text_sm()
-                .when(active, |s| {
-                    s.bg(theme.background).text_color(theme.foreground)
-                })
-                .when(!active, |s| {
-                    s.text_color(theme.muted_foreground)
-                        .hover(|s| s.bg(theme.secondary_hover))
-                })
-                .child(label)
-                .child(close)
-                .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
-                .into_any_element();
-            strip = strip.child(item);
-        }
-        strip
-            .child(
-                Button::new(NEW_TAB_ID)
-                    .ghost()
-                    .label("+")
-                    .tooltip(format!("New tab {}", shortcut("new_tab", cx)))
-                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
-            )
-            .into_any_element()
-    }
-
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut bar = div().h_flex().gap_1().px_3().pt_2();
-        bar = bar.child(
-            Button::new("open-project")
-                .ghost()
-                .label("Open…")
-                .tooltip(format!(
-                    "Open a project folder {}",
-                    shortcut("open_project", cx)
-                ))
-                .on_click(cx.listener(|this, _, window, cx| this.prompt_for_project(window, cx))),
-        );
-        for panel in Panel::ALL {
-            let button = Button::new(panel.button_id())
-                .label(panel.title())
-                .tooltip(format!(
-                    "{} {}",
-                    crate::keymap::command(panel.command()).map_or("", |c| c.label),
-                    shortcut(panel.command(), cx)
-                ))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.toggle_panel(panel, window, cx)),
-                );
-            bar = bar.child(if self.panel == Some(panel) {
-                button.primary()
-            } else {
-                button.ghost()
-            });
-        }
-        bar
-    }
-}
-
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = self.active_tab().clone();
+        let title = {
+            let tab = tab.read(cx);
+            crate::views::header::title_for(&tab.spec, tab.title.as_deref())
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         let mut body = div().h_flex().flex_1().min_h_0().gap_3().p_3();
         if let Some(panel) = self.panel {
             body = body.child(
@@ -1028,12 +907,29 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                if this.palette.is_none() {
+                    this.toggle_palette(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ThemeSystem, window, cx| {
+                this.set_theme(ThemeChoice::System, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ThemeLight, window, cx| {
+                this.set_theme(ThemeChoice::Light, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ThemeDark, window, cx| {
+                this.set_theme(ThemeChoice::Dark, window, cx)
+            }))
+            .on_action(cx.listener(|_, _: &About, window, cx| {
+                use gpui_kit::component::WindowExt;
+                window.push_notification(format!("tinker-rs {}", env!("CARGO_PKG_VERSION")), cx);
+            }))
             .relative()
             .v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .child(self.tab_strip(cx))
-            .child(self.toolbar(cx))
+            .child(self.header(cx))
             .child(body)
             .child(status_bar(tab.read(cx), cx))
             .children(self.render_palette(cx))

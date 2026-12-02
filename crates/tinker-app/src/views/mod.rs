@@ -1,3 +1,4 @@
+pub mod header;
 pub mod palette;
 pub mod panels;
 pub mod result;

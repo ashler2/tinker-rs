@@ -47,11 +47,12 @@ impl SavedTab {
     }
 }
 
-/// What a tab is called: its own title, else the project folder (with the connection when
-/// remote), else "Sandbox".
-pub fn tab_name(spec: &TargetSpec, title: Option<&str>) -> String {
+/// What a tab is called: its own title, else the project folder, else "Sandbox"; plus the
+/// connection name when it isn't this machine.
+pub fn tab_name(spec: &TargetSpec, title: Option<&str>) -> (String, Option<String>) {
+    let connection = (!spec.connection.is_local()).then(|| spec.connection.name.clone());
     if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
-        return title.trim().to_owned();
+        return (title.trim().to_owned(), connection);
     }
     let project = spec
         .project
@@ -62,12 +63,7 @@ pub fn tab_name(spec: &TargetSpec, title: Option<&str>) -> String {
                 .file_name()
                 .map_or_else(|| p.to_owned(), |n| n.to_string_lossy().into_owned())
         });
-    match (spec.connection.is_local(), project) {
-        (true, Some(project)) => project,
-        (true, None) => "Sandbox".into(),
-        (false, Some(project)) => format!("{project} @ {}", spec.connection.name),
-        (false, None) => spec.connection.name.clone(),
-    }
+    (project.unwrap_or_else(|| "Sandbox".into()), connection)
 }
 
 impl SavedWorkspace {
@@ -130,20 +126,25 @@ mod tests {
             },
             project_path: Some("/var/www".into()),
             php: None,
+            env: None,
         }
     }
 
     #[test]
     fn tab_names() {
-        assert_eq!(tab_name(&TargetSpec::sandbox(), None), "Sandbox");
-        assert_eq!(tab_name(&TargetSpec::local("/srv/shop"), None), "shop");
+        let name = |spec: &TargetSpec, title| tab_name(spec, title);
+        assert_eq!(name(&TargetSpec::sandbox(), None), ("Sandbox".into(), None));
         assert_eq!(
-            tab_name(&TargetSpec::local("/srv/shop"), Some(" Mine ")),
-            "Mine"
+            name(&TargetSpec::local("/srv/shop"), None),
+            ("shop".into(), None)
         );
         assert_eq!(
-            tab_name(&TargetSpec::connection(docker()), None),
-            "www @ web"
+            name(&TargetSpec::local("/srv/shop"), Some(" Mine ")),
+            ("Mine".into(), None)
+        );
+        assert_eq!(
+            name(&TargetSpec::connection(docker()), None),
+            ("www".into(), Some("web".into()))
         );
     }
 

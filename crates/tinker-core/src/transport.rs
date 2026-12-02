@@ -157,6 +157,18 @@ pub struct Connection {
     /// PHP binary on the target. Remote default: `php`. Local default: detection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub php: Option<String>,
+    /// What the target is; unset means local for this machine, otherwise unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<Environment>,
+}
+
+/// How careful to be with a target: production and staging are marked in the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Environment {
+    Local,
+    Staging,
+    Production,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +213,7 @@ impl Connection {
             kind: ConnectionKind::Local,
             project_path: None,
             php: None,
+            env: None,
         }
     }
 
@@ -368,6 +381,7 @@ mod tests {
                 },
                 project_path: Some("/var/www/html".into()),
                 php: None,
+                env: None,
             },
             Connection {
                 name: "Prod".into(),
@@ -378,6 +392,7 @@ mod tests {
                 },
                 project_path: Some("/srv/app/current".into()),
                 php: Some("php8.3".into()),
+                env: Some(Environment::Production),
             },
         ];
         let json = serde_json::to_string(&connections).unwrap();
@@ -408,6 +423,7 @@ mod tests {
                 batch_mode: true,
             },
             project_path: None,
+            env: None,
             php: None,
         };
         assert!(bad.transport().is_err());

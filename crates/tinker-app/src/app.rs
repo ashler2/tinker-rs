@@ -1,5 +1,9 @@
 use crate::views::workspace::Workspace;
+#[cfg(test)]
+use gpui_kit::assets::IconName;
+use gpui_kit::component::TitleBar;
 use gpui_kit::*;
+use std::borrow::Cow;
 use std::time::Instant;
 use tinker_core::runtime::{Runtime, TargetSpec};
 use tinker_core::storage::Storage;
@@ -34,8 +38,111 @@ actions!(
         ShowSettings,
         ClosePanel,
         CommandPalette,
+        ShowShortcuts,
+        ThemeSystem,
+        ThemeLight,
+        ThemeDark,
+        About,
     ]
 );
+
+gpui_kit::assets::icon_assets!(
+    pub ExtraIcons,
+    [
+        Zap,
+        Pin,
+        Lock,
+        Server,
+        Laptop,
+        Box,
+        Container,
+        Database,
+        Shield,
+        FlaskConical,
+        Code,
+        FileCode,
+        Layers,
+        Keyboard,
+        Terminal,
+        Plug,
+        Bookmark,
+        Command,
+        Table,
+        ListTree,
+        TextAlignStart,
+        Eraser,
+        Maximize2,
+        ArrowUpDown,
+        ListFilter,
+        Package,
+        Clock,
+        Monitor,
+    ]
+);
+
+/// Every icon the app draws; each must resolve through [`AppAssets`].
+#[cfg(test)]
+pub const ICONS: &[IconName] = &[
+    IconName::Zap,
+    IconName::Pin,
+    IconName::Lock,
+    IconName::Server,
+    IconName::Laptop,
+    IconName::Box,
+    IconName::Container,
+    IconName::Database,
+    IconName::Shield,
+    IconName::FlaskConical,
+    IconName::Code,
+    IconName::FileCode,
+    IconName::Layers,
+    IconName::Keyboard,
+    IconName::Terminal,
+    IconName::Plug,
+    IconName::Bookmark,
+    IconName::Command,
+    IconName::Table,
+    IconName::ListTree,
+    IconName::TextAlignStart,
+    IconName::Eraser,
+    IconName::Maximize2,
+    IconName::ArrowUpDown,
+    IconName::ListFilter,
+    IconName::Package,
+    IconName::Clock,
+    IconName::Monitor,
+    IconName::CircleAlert,
+    IconName::LoaderCircle,
+    IconName::Ellipsis,
+    IconName::Search,
+    IconName::Plus,
+    IconName::Close,
+    IconName::Check,
+    IconName::ChevronDown,
+    IconName::Folder,
+    IconName::Settings,
+    IconName::Sun,
+    IconName::Moon,
+    IconName::Info,
+];
+
+/// gpui-kit's default icons plus [`ExtraIcons`].
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match ExtraIcons.load(path)? {
+            Some(data) => Ok(Some(data)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut all = ExtraIcons.list(path)?;
+        all.extend(gpui_kit::assets::Assets.list(path)?);
+        Ok(all)
+    }
+}
 
 /// `TINKER_RS_TIMING` is set: print startup and run timings to stderr.
 pub fn timing_enabled() -> bool {
@@ -71,26 +178,35 @@ pub fn target(project: Option<&std::path::Path>) -> TargetSpec {
     project.map_or_else(TargetSpec::sandbox, TargetSpec::local)
 }
 
+/// Transparent macOS titlebar with the traffic lights centred in the 40 px header; client-side
+/// decorations elsewhere (the header draws the caption buttons).
+pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
+    let mut options = TitleBar::window_options();
+    if let Some(titlebar) = &mut options.titlebar {
+        titlebar.title = Some("tinker-rs".into());
+        titlebar.traffic_light_position = Some(point(px(14.), px(13.)));
+    }
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_decorations: Some(WindowDecorations::Client),
+        window_min_size: Some(size(px(480.), px(320.))),
+        ..options
+    }
+}
+
 pub fn run(started: Instant, project: Option<std::path::PathBuf>) {
     let timing = timing_enabled();
     let runtime = Runtime::new(storage());
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             bind_keys(cx, runtime.storage());
             cx.on_window_closed(|cx, _| cx.quit()).detach();
 
             let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
-            let options = WindowOptions {
-                titlebar: Some(TitlebarOptions {
-                    title: Some("tinker-rs".into()),
-                    ..Default::default()
-                }),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            };
+            let options = window_options(bounds);
 
             gpui_kit::open_window(options, cx, |window, cx| {
                 if timing {
@@ -106,4 +222,19 @@ pub fn run(started: Instant, project: Option<std::path::PathBuf>) {
                 eprintln!("[timing] window opened after {:?}", started.elapsed());
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppAssets, ICONS};
+    use gpui_kit::AssetSource;
+
+    #[test]
+    fn every_icon_resolves() {
+        for &icon in ICONS {
+            let path = icon.path();
+            let loaded = AppAssets.load(&path).ok().flatten();
+            assert!(loaded.is_some(), "{path} is not bundled");
+        }
+    }
 }

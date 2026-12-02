@@ -56,6 +56,17 @@ pub struct Settings {
     pub max_rows: u32,
     /// Action name -> keystroke, in gpui notation (`secondary` = Cmd on macOS, Ctrl elsewhere).
     pub shortcuts: BTreeMap<String, String>,
+    pub theme: ThemeChoice,
+}
+
+/// Light or dark appearance; `System` follows the OS.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 impl Default for Settings {
@@ -81,6 +92,7 @@ impl Default for Settings {
             run_timeout_secs: 30,
             max_rows: crate::protocol::DEFAULT_MAX_ROWS,
             shortcuts,
+            theme: ThemeChoice::System,
         }
     }
 }
@@ -439,6 +451,7 @@ mod tests {
         let mut settings = Settings {
             php: Some("/opt/php".into()),
             font_size: 16.0,
+            theme: ThemeChoice::Light,
             ..Settings::default()
         };
         settings
@@ -449,6 +462,7 @@ mod tests {
 
         let text = std::fs::read_to_string(storage.config_dir().join("settings.json")).unwrap();
         assert!(text.contains("\"version\": 1"), "{text}");
+        assert!(text.contains("\"theme\": \"light\""), "{text}");
     }
 
     #[test]
@@ -460,6 +474,7 @@ mod tests {
         let settings = storage.settings();
         assert_eq!(settings.font_size, 18.0);
         assert_eq!(settings.editor_url, Settings::default().editor_url);
+        assert_eq!(settings.theme, ThemeChoice::System);
 
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(storage.settings(), Settings::default());
@@ -487,6 +502,7 @@ mod tests {
             },
             project_path: Some("/var/www/html".into()),
             php: None,
+            env: None,
         }];
         storage.save_connections(&connections).unwrap();
         assert_eq!(storage.connections(), connections);
