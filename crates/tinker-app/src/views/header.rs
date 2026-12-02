@@ -29,6 +29,8 @@ pub const TAB_STRIP_ID: &str = "tab-strip";
 
 const TAB_MIN_WIDTH: Pixels = px(40.);
 const TAB_MAX_WIDTH: Pixels = px(240.);
+/// The sidebar toggle, `+` and one truncated tab.
+const LEFT_MIN_WIDTH: Pixels = px(140.);
 
 pub fn header_tab_id(index: usize) -> ElementId {
     ElementId::Name(format!("header-tab-{index}").into())
@@ -52,17 +54,12 @@ pub fn title_for(spec: &TargetSpec, title: Option<&str>, env: Environment) -> St
     title
 }
 
-fn php_label(tab: &Tab) -> String {
-    let version = tab
-        .run
+fn php_version(tab: &Tab) -> Option<String> {
+    tab.run
         .ready
         .as_ref()
         .map(|r| r.php.clone())
-        .or_else(|| tab.session().and_then(|s| s.info().php_version.clone()));
-    match version {
-        Some(version) => format!("PHP {version}"),
-        None => "PHP".into(),
-    }
+        .or_else(|| tab.session().and_then(|s| s.info().php_version.clone()))
 }
 
 /// Spinners animate forever, which keeps headless tests from parking.
@@ -85,7 +82,7 @@ impl Workspace {
             .h_flex()
             .h_full()
             .flex_1()
-            .min_w_0()
+            .min_w(LEFT_MIN_WIDTH)
             .gap_1()
             .when(!cfg!(target_os = "macos"), |s| {
                 s.child(
@@ -115,21 +112,35 @@ impl Workspace {
             );
         let cx: &Context<Self> = cx;
         let tab = self.active_tab().read(cx);
-        let right = div()
+        let status = div()
             .h_flex()
             .h_full()
-            .flex_shrink_0()
+            .min_w_0()
+            .flex_shrink(1.)
+            .overflow_hidden()
             .gap_2()
-            .pr_2()
             .when(tab.layout == Layout::Side, |s| {
                 s.child(self.segmented(tab, &tokens, cx))
             })
-            .child(worker_indicator(&tab.worker(), &tokens))
+            .child(worker_indicator(
+                &tab.worker(),
+                tab.layout == Layout::Side,
+                &tokens,
+            ));
+        let right = div()
+            .h_flex()
+            .h_full()
+            .min_w_0()
+            .flex_shrink(1.)
+            .gap_2()
+            .pr_2()
+            .child(status)
             .child(
                 div()
                     .id(PALETTE_BUTTON_ID)
                     .test_support()
                     .aria_label("Command palette")
+                    .flex_shrink_0()
                     .p_1()
                     .rounded(theme::RADIUS)
                     .text_color(tokens.muted)
@@ -161,8 +172,9 @@ impl Workspace {
                     .bg(tokens.surface)
                     .border_color(tokens.border)
                     .text_size(theme::UI_TEXT)
-                    .child(left)
-                    .child(right),
+                    // Absolute, so the title bar's row doesn't grow to the content's width
+                    // and push the menu off the window.
+                    .child(div().absolute().inset_0().h_flex().child(left).child(right)),
             )
             .into_any_element()
     }
@@ -337,6 +349,7 @@ impl Workspace {
             SEGMENT_PROJECT_ID,
             project_icon,
             tab_name(&tab.spec, None).0,
+            None,
             IconName::ChevronDown,
             tokens,
             Some(Box::new(cx.listener(
@@ -349,6 +362,7 @@ impl Workspace {
             SEGMENT_CONNECTION_ID,
             connection_icon,
             connection_label,
+            None,
             IconName::ChevronDown,
             tokens,
             Some(Box::new(cx.listener(
@@ -361,7 +375,8 @@ impl Workspace {
             segment(
                 SEGMENT_PHP_ID,
                 IconName::Code,
-                php_label(tab),
+                "PHP".into(),
+                php_version(tab),
                 IconName::Lock,
                 tokens,
                 None,
@@ -370,7 +385,8 @@ impl Workspace {
             segment(
                 SEGMENT_PHP_ID,
                 IconName::Code,
-                php_label(tab),
+                "PHP".into(),
+                php_version(tab),
                 IconName::ChevronDown,
                 tokens,
                 Some(Box::new(cx.listener(
@@ -383,6 +399,8 @@ impl Workspace {
         div()
             .h_flex()
             .items_center()
+            .min_w_0()
+            .flex_shrink(1.)
             .child(project)
             .child(separator(tokens))
             .child(connection)
@@ -398,15 +416,23 @@ fn segment(
     id: &'static str,
     icon: IconName,
     label: String,
+    suffix: Option<String>,
     trailing: IconName,
     tokens: &Palette,
     on_click: Option<ClickHandler>,
 ) -> AnyElement {
+    let aria = match &suffix {
+        Some(suffix) => format!("{label} {suffix}"),
+        None => label.clone(),
+    };
+    let fixed = suffix.is_some();
     div()
         .id(id)
         .test_support()
-        .aria_label(label.clone())
+        .aria_label(aria)
         .h_flex()
+        .min_w_0()
+        .flex_shrink(1.)
         .h(px(28.))
         .gap_1p5()
         .px_2()
@@ -419,7 +445,23 @@ fn segment(
                 .text_color(tokens.muted)
                 .child(theme::icon(icon, theme::ICON)),
         )
-        .child(div().max_w(px(160.)).truncate().child(label))
+        .child(
+            div()
+                .max_w(px(160.))
+                .min_w_0()
+                .when(fixed, |s| s.flex_shrink_0())
+                .truncate()
+                .child(label),
+        )
+        .children(suffix.map(|suffix| {
+            div()
+                .ml(px(-2.))
+                .min_w_0()
+                .flex_shrink(4.)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(suffix)
+        }))
         .child(
             div()
                 .text_color(tokens.subtle)
@@ -429,7 +471,8 @@ fn segment(
         .into_any_element()
 }
 
-fn worker_indicator(state: &WorkerState, tokens: &Palette) -> AnyElement {
+/// The worker glyph, and its word unless the results are stacked (a narrow window).
+fn worker_indicator(state: &WorkerState, word: bool, tokens: &Palette) -> AnyElement {
     let glyph = match state {
         WorkerState::Ready => theme::icon(IconName::Zap, theme::ICON).into_any_element(),
         WorkerState::Failed(_) => div()
@@ -445,12 +488,13 @@ fn worker_indicator(state: &WorkerState, tokens: &Palette) -> AnyElement {
         .test_support()
         .aria_label(state.label())
         .h_flex()
+        .flex_shrink_0()
         .gap_1()
         .px_1()
         .text_size(theme::META_TEXT)
         .text_color(tokens.muted)
         .child(glyph)
-        .child(state.label())
+        .when(word, |s| s.child(state.label()))
         .into_any_element()
 }
 
@@ -460,6 +504,7 @@ fn more_menu(cx: &App) -> AnyElement {
         .ghost()
         .small()
         .icon(IconName::Ellipsis)
+        .flex_shrink_0()
         .tooltip("More")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
             menu.menu_with_icon("Settings", IconName::Settings, Box::new(ShowSettings))
