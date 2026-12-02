@@ -1675,27 +1675,44 @@ fn tree_body(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> Any
     .into_any_element()
 }
 
-/// A value in its colour: strings `fg` with muted quotes, numbers/bools/null tinted.
-fn value_text(text: &str, tone: Tone, tokens: &Palette) -> AnyElement {
+/// A tree value split into coloured runs: strings `fg` with muted quotes (and muted truncation
+/// note), numbers/bools/null tinted.
+pub fn value_runs(text: &str, tone: Tone, tokens: &Palette) -> Vec<(String, Hsla)> {
     let color = theme::tone_color(tone, tokens);
     if tone == Tone::Str
         && let Some(inner) = text.strip_prefix('"')
         && let Some(end) = inner.rfind('"')
     {
         let (body, rest) = inner.split_at(end);
-        return div()
-            .h_flex()
-            .min_w_0()
-            .overflow_hidden()
-            .child(div().text_color(tokens.muted).child("\""))
-            .child(div().text_color(color).child(body.to_owned()))
-            .child(div().text_color(tokens.muted).child(rest.to_owned()))
-            .into_any_element();
+        return vec![
+            ("\"".to_owned(), tokens.muted),
+            (body.to_owned(), color),
+            (rest.to_owned(), tokens.muted),
+        ];
     }
+    vec![(text.to_owned(), color)]
+}
+
+/// A table cell's colour: the `id` column muted, else the value's colour.
+pub fn cell_color(node: &Node, id_column: bool, tokens: &Palette) -> Hsla {
+    if id_column {
+        tokens.muted
+    } else {
+        theme::value_color(node, tokens)
+    }
+}
+
+fn value_text(text: &str, tone: Tone, tokens: &Palette) -> AnyElement {
     div()
-        .text_color(color)
+        .h_flex()
+        .min_w_0()
+        .overflow_hidden()
         .when(tone == Tone::Null, |s| s.italic())
-        .child(text.to_owned())
+        .children(
+            value_runs(text, tone, tokens)
+                .into_iter()
+                .map(|(run, color)| div().text_color(color).child(run)),
+        )
         .into_any_element()
 }
 
@@ -2010,11 +2027,8 @@ fn table_body(
                         })
                         .children(texts.iter().zip(list_widths.iter()).enumerate().map(
                             |(column, (text, width))| {
-                                let color = if Some(column) == id_column {
-                                    tokens.muted
-                                } else {
-                                    theme::value_color(&nodes[column], &tokens)
-                                };
+                                let color =
+                                    cell_color(&nodes[column], Some(column) == id_column, &tokens);
                                 div()
                                     .w(*width)
                                     .flex_none()
@@ -2505,6 +2519,39 @@ mod tests {
             ..parts
         };
         assert!(!fit_header(px(1000.), &plain).filter_open);
+    }
+
+    #[test]
+    fn strings_mute_their_quotes_and_only_scalars_are_tinted() {
+        use super::{cell_color, value_runs};
+        use crate::theme::Palette;
+        use crate::value_tree::Tone;
+        use tinker_core::protocol::Node;
+        let p = Palette::dark();
+        assert_eq!(
+            value_runs("\"User 1\"", Tone::Str, &p),
+            [
+                ("\"".to_owned(), p.muted),
+                ("User 1".to_owned(), p.fg),
+                ("\"".to_owned(), p.muted),
+            ]
+        );
+        let cut = value_runs("\"abc\"… (900 bytes)", Tone::Str, &p);
+        assert_eq!(cut[1], ("abc".to_owned(), p.fg));
+        assert_eq!(cut[2], ("\"… (900 bytes)".to_owned(), p.muted));
+        assert_eq!(value_runs("1", Tone::Num, &p), [("1".to_owned(), p.v_num)]);
+        assert_eq!(value_runs("true", Tone::Bool, &p)[0].1, p.v_bool);
+        assert_eq!(value_runs("null", Tone::Null, &p)[0].1, p.v_null);
+
+        let id = Node::Int { v: 1 };
+        assert_eq!(cell_color(&id, true, &p), p.muted);
+        assert_eq!(cell_color(&id, false, &p), p.v_num);
+        let name = Node::String {
+            v: "User 1".into(),
+            len: 6,
+            truncated: false,
+        };
+        assert_eq!(cell_color(&name, false, &p), p.fg);
     }
 
     #[test]
