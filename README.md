@@ -14,6 +14,9 @@ Status: MVP.
 - Warm worker: the project is booted before you press Run, so a run is mostly your code's own time. Each run gets a fresh process, and a file change in the project boots a new one.
 - Tabs, each with its own project, connection and code, restored on launch.
 - Resizable editor/results split; when the results pane gets narrower than 440 px it stacks under the editor.
+- First run (nothing to restore, no project given): an "Open a project" picker with Sandbox first (Enter boots it), projects found in Herd's parked folders with framework and PHP constraint, Open folder… and Add a Docker or SSH connection. Press `/` to search the list.
+- New sandbox tabs open with commented starter code; the empty results pane offers three plain-PHP examples (click replaces the code, Cmd-click opens a new tab).
+- Testbench packages: the connection segment reads Testbench, the status bar shows Laravel and Testbench versions, the database and whether migrations ran, and a line above the results lists the package providers that booted.
 - Recent projects, a plain PHP sandbox, per-project history (last 50 runs, starred runs kept forever) and snippets in a searchable sidebar.
 - Command palette, configurable shortcuts, a `⋯` menu (Settings, Projects, Connections, Theme, …); Projects, Connections and Settings open as dialogs. Theme follows the OS or is set to light or dark (`theme` in `settings.json`).
 - Header worker indicator: ready, warming, running, connecting or failed. Status bar: framework and database on the left, PHP time, SQL time and peak memory of the last run on the right.
@@ -74,7 +77,7 @@ With the results focused: Up/Down pick a table row, Left/Right a column, Cmd+C c
 
 Without a default shortcut (bind them under `shortcuts`): `show_shortcuts`, `theme_system`, `theme_light`, `theme_dark`, `about`.
 
-In the command palette, type to fuzzy-search commands, or start with `#` for snippets, `/` for projects (recent and Sandbox), `@` for connections or `!` for history. Up/Down move, Enter runs the selection, Cmd+Enter opens it in a new tab.
+In the command palette, type to fuzzy-search commands, or start with `#` for snippets, `/` for projects (recent and Sandbox), `@` for connections or `!` for history (only past runs of this tab's project are listed). Results are grouped (Commands, Snippets, History, Projects, Connections) with shortcuts or details on the right. Up/Down move, Enter runs the selection, Cmd+Enter opens it in a new tab; Cmd+Enter never runs code, so it can't start a production run.
 
 Override any of them in `settings.json` under `shortcuts`, using gpui key notation with `secondary` for Cmd/Ctrl, e.g. `"run": "secondary-enter"`. An empty string unbinds a command. Changes apply on the next launch.
 
