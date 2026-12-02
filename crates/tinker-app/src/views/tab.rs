@@ -1,3 +1,7 @@
+use crate::app::{
+    CopyRow, FocusFilter, NextCard, PreviousCard, ResultsDown, ResultsEscape, ResultsLeft,
+    ResultsRight, ResultsUp,
+};
 use crate::completion::hover::PhpHoverProvider;
 use crate::completion::provider::{PhpCompletionProvider, SharedIndex, SharedSession};
 use crate::completion::{Index, sources};
@@ -80,6 +84,8 @@ pub struct TableUi {
     /// Showing the tree instead of the table.
     pub tree: bool,
     pub selected: Option<usize>,
+    /// Column picked with ←→ in the results pane.
+    pub column: Option<usize>,
     pub scroll: UniformListScrollHandle,
     _filter_changes: Subscription,
 }
@@ -104,6 +110,8 @@ pub struct ResultView {
     pub scroll: ScrollHandle,
     /// A ref target to bring into view on the next frame: (card, row index).
     pub pending_scroll: Option<(usize, usize)>,
+    /// Card the results keys act on (`[`/`]`).
+    pub active_card: Option<usize>,
 }
 
 impl ResultView {
@@ -698,6 +706,7 @@ impl Tab {
                     view,
                     tree: false,
                     selected: None,
+                    column: None,
                     scroll: UniformListScrollHandle::new(),
                     _filter_changes: changes,
                 },
@@ -746,6 +755,102 @@ impl Tab {
         if let Some(table) = self.view.tables.get(&card) {
             let all = table.data.view(table.sort, "");
             cx.write_to_clipboard(ClipboardItem::new_string(table.data.csv(&all)));
+        }
+    }
+
+    /// The card the results keys act on: the one picked with `[`/`]`, else the first table.
+    pub fn key_card(&self) -> Option<usize> {
+        let count = self.run.cards.len();
+        if count == 0 {
+            return None;
+        }
+        if let Some(card) = self.view.active_card.filter(|&card| card < count) {
+            return Some(card);
+        }
+        let table = (0..count).find(|card| self.view.tables.get(card).is_some_and(|t| !t.tree));
+        Some(table.unwrap_or(0))
+    }
+
+    fn key_table(&mut self) -> Option<&mut TableUi> {
+        let card = self.key_card()?;
+        self.view.tables.get_mut(&card).filter(|table| !table.tree)
+    }
+
+    fn move_row(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(table) = self.key_table() else {
+            return;
+        };
+        let len = table.view.len();
+        if len == 0 {
+            return;
+        }
+        let at = table
+            .selected
+            .and_then(|row| table.view.iter().position(|&r| r == row));
+        let next = match at {
+            None if step < 0 => len - 1,
+            None => 0,
+            Some(at) => (at as isize + step).clamp(0, len as isize - 1) as usize,
+        };
+        table.selected = Some(table.view[next]);
+        table.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    fn move_column(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(table) = self.key_table() else {
+            return;
+        };
+        let len = table.data.columns.len();
+        if len == 0 {
+            return;
+        }
+        let next = match table.column {
+            None => 0,
+            Some(at) => (at as isize + step).clamp(0, len as isize - 1) as usize,
+        };
+        table.column = Some(next);
+        cx.notify();
+    }
+
+    fn move_card(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(card) = self.key_card() else {
+            return;
+        };
+        let last = self.run.cards.len() - 1;
+        let next = (card as isize + step).clamp(0, last as isize) as usize;
+        self.view.active_card = Some(next);
+        let child = crate::views::result::leading_children(self) + next;
+        self.view.scroll.scroll_to_item(child);
+        cx.notify();
+    }
+
+    fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = self.key_table() {
+            let focus = table.filter.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+    }
+
+    /// Esc in results: clears the filter and returns focus to the pane.
+    fn results_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = self.key_table()
+            && !table.filter.read(cx).value().is_empty()
+        {
+            let filter = table.filter.clone();
+            filter.update(cx, |input, cx| input.set_value("", window, cx));
+            if let Some(table) = self.key_table() {
+                table.refresh(cx);
+                table.selected = None;
+            }
+        }
+        window.focus(&self.results_focus, cx);
+        cx.notify();
+    }
+
+    fn copy_key_row(&mut self, cx: &mut Context<Self>) {
+        if let Some(card) = self.key_card() {
+            self.copy_table_row(card, cx);
         }
     }
 
@@ -972,6 +1077,23 @@ impl Tab {
                     window.focus(&handle, cx);
                 }
             })
+            .on_action(cx.listener(|tab, _: &ResultsUp, _, cx| tab.move_row(-1, cx)))
+            .on_action(cx.listener(|tab, _: &ResultsDown, _, cx| tab.move_row(1, cx)))
+            .on_action(cx.listener(|tab, _: &ResultsLeft, _, cx| tab.move_column(-1, cx)))
+            .on_action(cx.listener(|tab, _: &ResultsRight, _, cx| tab.move_column(1, cx)))
+            .on_action(cx.listener(|tab, _: &PreviousCard, _, cx| tab.move_card(-1, cx)))
+            .on_action(cx.listener(|tab, _: &NextCard, _, cx| tab.move_card(1, cx)))
+            .on_action(cx.listener(|tab, _: &FocusFilter, window, cx| tab.focus_filter(window, cx)))
+            .on_action(cx.listener(|tab, _: &CopyRow, _, cx| tab.copy_key_row(cx)))
+            .on_action(
+                cx.listener(|tab, _: &ResultsEscape, window, cx| tab.results_escape(window, cx)),
+            )
+            .capture_action(cx.listener(|tab, _: &Escape, window, cx| {
+                if !tab.results_focus.is_focused(window) {
+                    cx.stop_propagation();
+                    tab.results_escape(window, cx);
+                }
+            }))
             .child(result_panel(self, focused, cx))
             .when(focused, |s| {
                 s.child(

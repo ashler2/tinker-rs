@@ -874,6 +874,9 @@ fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElemen
                 .truncate()
                 .font_semibold()
                 .cursor_pointer()
+                .when(table.column == Some(column), |s| {
+                    s.bg(theme.accent).text_color(theme.foreground)
+                })
                 .hover(|s| s.text_color(theme.foreground))
                 .child(format!("{name}{arrow}"))
                 .on_click(cx.listener(move |tab, _, _, cx| tab.sort_table(index, column, cx)))
@@ -888,12 +891,17 @@ fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElemen
     let list = uniform_list(
         ElementId::Name(format!("table-rows-{index}").into()),
         count,
-        cx.processor(move |tab, range: std::ops::Range<usize>, _, cx| {
+        cx.processor(move |tab, range: std::ops::Range<usize>, window, cx| {
             let Some(table) = tab.view.tables.get(&index) else {
                 return Vec::new();
             };
             let theme = cx.theme();
-            let (accent, hover) = (theme.accent, theme.secondary_hover);
+            let hover = theme.secondary_hover;
+            let accent = if tab.results_focus.contains_focused(window, cx) {
+                theme::tokens(cx).sel
+            } else {
+                theme.accent
+            };
             range
                 .map(|position| {
                     let row = rows[position];

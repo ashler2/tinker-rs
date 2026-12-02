@@ -293,6 +293,17 @@ impl Workspace {
         window.focus(&focus, cx);
     }
 
+    /// ⌘J: moves focus between the editor and the results pane.
+    pub fn toggle_results_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let results = self.active_tab().read(cx).results_focus.clone();
+        if results.contains_focused(window, cx) {
+            self.focus_editor(window, cx);
+        } else {
+            window.focus(&results, cx);
+        }
+        cx.notify();
+    }
+
     fn tab_edited(&mut self, tab: Entity<Tab>, cx: &mut Context<Self>) {
         self.schedule_save(cx);
         let local = tab.read(cx).spec.connection.is_local();
@@ -861,6 +872,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CancelRun, _, cx| this.with_tab(cx, Tab::cancel)))
             .on_action(cx.listener(|this, _: &ClearOutput, _, cx| this.with_tab(cx, Tab::clear)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusResults, window, cx| {
+                this.toggle_results_focus(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| {
                     this.close_tab(this.active, window, cx)

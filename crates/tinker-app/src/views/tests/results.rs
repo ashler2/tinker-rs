@@ -1,4 +1,6 @@
 use super::*;
+use crate::views::result::KEY_STRIP_ID;
+use crate::views::tab::{FOCUS_RING_ID, RESULTS_PANE_ID};
 
 fn clipboard(cx: &mut TestAppContext) -> String {
     cx.read_from_clipboard()
@@ -142,4 +144,82 @@ fn a_ref_link_highlights_and_opens_its_target(cx: &mut TestAppContext) {
     assert!(target_open(cx));
     let highlighted = tab.read_with(cx, |tab, _| tab.view.highlighted);
     assert!(highlighted.is_some());
+}
+
+fn results_focused(h: &Harness, cx: &mut TestAppContext) -> bool {
+    let tab = h.tab(cx);
+    h.with_window(cx, |window, cx| {
+        tab.read(cx).results_focus.contains_focused(window, cx)
+    })
+}
+
+#[gpui_kit::test]
+fn cmd_j_moves_focus_between_editor_and_results(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(
+        cx,
+        "<?php\n[['id' => 2, 'name' => 'b'], ['id' => 1, 'name' => 'a']]",
+    );
+    assert!(!h.present(cx, FOCUS_RING_ID));
+    assert!(!h.present(cx, KEY_STRIP_ID));
+
+    h.press(cx, "secondary-j");
+    assert!(results_focused(&h, cx));
+    assert!(h.present(cx, FOCUS_RING_ID));
+    assert!(h.present(cx, KEY_STRIP_ID));
+    assert_eq!(h.label(cx, RESULTS_PANE_ID), "focused");
+
+    h.press(cx, "down");
+    assert_eq!(selected(&h, cx), Some(0));
+    h.press(cx, "secondary-c");
+    assert_eq!(clipboard(cx), "{\n  \"id\": 2,\n  \"name\": \"b\"\n}");
+    h.press(cx, "down");
+    h.press(cx, "up");
+    assert_eq!(selected(&h, cx), Some(0));
+    h.press(cx, "right");
+    h.press(cx, "right");
+    let column = h.tab(cx).read_with(cx, |tab, _| tab.view.tables[&0].column);
+    assert_eq!(column, Some(1));
+
+    h.press(cx, "secondary-j");
+    assert!(!results_focused(&h, cx));
+    assert!(!h.present(cx, FOCUS_RING_ID));
+    assert!(!h.present(cx, KEY_STRIP_ID));
+    let tab = h.tab(cx);
+    let editor = h.with_window(cx, |window, cx| {
+        tab.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    });
+    assert!(editor);
+}
+
+fn selected(h: &Harness, cx: &mut TestAppContext) -> Option<usize> {
+    h.tab(cx)
+        .read_with(cx, |tab, _| tab.view.tables[&0].selected)
+}
+
+#[gpui_kit::test]
+fn slash_filters_and_escape_clears(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(
+        cx,
+        "<?php\ndump([['n' => 'x'], ['n' => 'y']]);\n[['id' => 1], ['id' => 2], ['id' => 3]]",
+    );
+    h.press(cx, "secondary-j");
+    h.press(cx, "]");
+    assert_eq!(h.tab(cx).read_with(cx, |tab, _| tab.key_card()), Some(1));
+    h.press(cx, "/");
+    assert!(results_focused(&h, cx));
+    h.with_window(cx, |window, cx| window.input("2", cx));
+    assert_eq!(h.label(cx, table_id(1)), "1 of 3 rows");
+
+    h.press(cx, "escape");
+    assert_eq!(h.label(cx, table_id(1)), "3 rows");
+    let pane = h.tab(cx).read_with(cx, |tab, _| tab.results_focus.clone());
+    assert!(h.with_window(cx, |window, _| pane.is_focused(window)));
+    h.press(cx, "[");
+    assert_eq!(h.tab(cx).read_with(cx, |tab, _| tab.key_card()), Some(0));
 }
