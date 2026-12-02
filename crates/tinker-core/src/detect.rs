@@ -204,23 +204,10 @@ impl PhpDetector {
 
 /// Whether `project` sits under one of Herd's parked paths (`config/valet/config.json`).
 fn herd_parked(bin: &Path, project: &Path) -> bool {
-    let Some(config) = bin
-        .parent()
-        .map(|herd| herd.join("config/valet/config.json"))
-    else {
-        return false;
-    };
-    let Ok(text) = std::fs::read_to_string(config) else {
-        return false;
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    json["paths"].as_array().is_some_and(|paths| {
-        paths
+    bin.parent().is_some_and(|herd| {
+        crate::projects::herd_parked_paths(&herd.join("config/valet/config.json"))
             .iter()
-            .filter_map(|p| p.as_str())
-            .any(|p| project.starts_with(p.trim_end_matches('/')))
+            .any(|p| project.starts_with(p))
     })
 }
 

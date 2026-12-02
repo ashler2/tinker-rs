@@ -38,6 +38,12 @@ for event in run.events().iter() {                           // or session.run_w
 | `watch` | debounced project watcher (ignores `vendor/`, `storage/`, `node_modules/`, `.git/`, `bootstrap/cache/`) |
 | `worker` | one PHP process speaking the protocol |
 | `protocol`, `php` | wire types and the embedded runner (see `php/PROTOCOL.md`) |
+| `environment` | `Environment` (local/staging/production), inferred from `APP_ENV` when not set |
+| `write_scan` | `scan(code)`: possible write calls in PHP (comments, strings, heredocs skipped), destructive subset |
+| `guard` | `decide(env, first_run, hits, confirm_writes)` → `Guard::{None, Light, Typed}` |
+| `sql` | `kind(sql)` read/write; `fingerprint(sql)` for grouping |
+| `queries` | `analyse(queries, slow_ms)`: N+1 groups (same fingerprint + line), slow and write flags, totals |
+| `projects` | `discover(parked)`: projects in Herd's parked folders with framework and PHP constraint, files only |
 
 ## How a run works
 

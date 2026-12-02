@@ -3,6 +3,7 @@
 //! Every transport builds a [`Command`] that starts `php -r <loader>` on the target with stdin and
 //! stdout connected to us, so the same protocol works everywhere and nothing is copied over.
 
+pub use crate::environment::Environment;
 use crate::path_env;
 use crate::php::LOADER;
 use serde::{Deserialize, Serialize};
@@ -160,15 +161,6 @@ pub struct Connection {
     /// What the target is; unset means local for this machine, otherwise unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<Environment>,
-}
-
-/// How careful to be with a target: production and staging are marked in the UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Environment {
-    Local,
-    Staging,
-    Production,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
