@@ -398,6 +398,18 @@ impl Worker {
         }
     }
 
+    /// Reaps the process and describes how it ended (exit status and stderr).
+    pub(crate) fn exit_report(&mut self) -> String {
+        self.reap();
+        let status = self
+            .child
+            .lock()
+            .ok()
+            .and_then(|mut child| child.try_wait().ok().flatten())
+            .map_or_else(|| "unknown status".to_owned(), |s| s.to_string());
+        format!("{status}; stderr: {}", self.stderr_now().trim())
+    }
+
     fn stderr_now(&self) -> String {
         String::from_utf8_lossy(&self.stderr_buf.lock().unwrap()).into_owned()
     }

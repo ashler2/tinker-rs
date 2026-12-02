@@ -20,8 +20,8 @@ pub enum IntrospectError {
     Boot(String),
     /// No reply within the request timeout; the process was killed.
     Timeout,
-    /// PHP exited while answering.
-    Exited,
+    /// PHP exited while answering; holds its exit status and stderr when known.
+    Exited(String),
     /// PHP answered with an error (unknown class, exception while reflecting).
     Php(String),
 }
@@ -31,7 +31,8 @@ impl std::fmt::Display for IntrospectError {
         match self {
             Self::Boot(e) => write!(f, "introspection worker failed to boot: {e}"),
             Self::Timeout => write!(f, "introspection timed out"),
-            Self::Exited => write!(f, "introspection worker exited"),
+            Self::Exited(detail) if detail.is_empty() => write!(f, "introspection worker exited"),
+            Self::Exited(detail) => write!(f, "introspection worker exited: {detail}"),
             Self::Php(e) => write!(f, "{e}"),
         }
     }
@@ -205,7 +206,7 @@ impl Introspector {
                 Err(error) => {
                     process.worker = None;
                     // A process that died while idle gets one fresh retry.
-                    if fresh || error != IntrospectError::Exited {
+                    if fresh || !matches!(error, IntrospectError::Exited(_)) {
                         return Err(error);
                     }
                 }
@@ -223,9 +224,13 @@ impl Introspector {
             is_static: key.is_static,
             model: key.model.clone(),
         });
-        let (worker, _) = process.worker.as_mut().ok_or(IntrospectError::Exited)?;
+        let (worker, generation) = process
+            .worker
+            .as_mut()
+            .ok_or(IntrospectError::Exited(String::new()))?;
+        let generation = *generation;
         if !worker.send(&request) {
-            return Err(IntrospectError::Exited);
+            return Err(IntrospectError::Exited(worker.exit_report()));
         }
         let deadline = Instant::now() + self.inner.timeout;
         loop {
@@ -238,7 +243,13 @@ impl Introspector {
                     }
                 }
                 Ok(Some(_)) => {}
-                Ok(None) => return Err(IntrospectError::Exited),
+                Ok(None) => {
+                    let mut detail = worker.exit_report();
+                    if self.inner.generation.load(Ordering::SeqCst) != generation {
+                        detail.insert_str(0, "killed by a restart; ");
+                    }
+                    return Err(IntrospectError::Exited(detail));
+                }
                 Err(()) => return Err(IntrospectError::Timeout),
             }
         }
@@ -267,7 +278,7 @@ impl Introspector {
         *self.inner.killer.lock().unwrap() = Some(booted.worker.killer());
         self.inner.running.store(generation, Ordering::SeqCst);
         if self.inner.generation.load(Ordering::SeqCst) != generation {
-            return Err(IntrospectError::Exited);
+            return Err(IntrospectError::Exited("restarted while booting".into()));
         }
         process.worker = Some((booted.worker, generation));
         Ok((generation, true))
