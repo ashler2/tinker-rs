@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "plan/**", "LICENSE"]
   pull_request:
     branches: [main]
+    paths-ignore: ["**.md", "plan/**", "LICENSE"]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -13,6 +15,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   check:
@@ -51,7 +55,8 @@ jobs:
         shell: bash
         run: echo "TINKER_PHP=$(php -r 'echo PHP_BINARY;')" >> "$GITHUB_ENV"
 
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo build --workspace
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+      - if: runner.os == 'Linux'
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
