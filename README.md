@@ -13,8 +13,9 @@ Status: MVP.
 - Queries (SQL, bindings, time, editor line), output and warnings panels.
 - Warm worker: the project is booted before you press Run, so a run is mostly your code's own time. Each run gets a fresh process, and a file change in the project boots a new one.
 - Tabs, each with its own project, connection and code, restored on launch.
-- Recent projects, a plain PHP sandbox, per-project history (last 50 runs), snippets.
-- Command palette, configurable shortcuts, a `⋯` menu (Settings, Connections, Theme, …). Theme follows the OS or is set to light or dark (`theme` in `settings.json`).
+- Resizable editor/results split; when the results pane gets narrower than 440 px it stacks under the editor.
+- Recent projects, a plain PHP sandbox, per-project history (last 50 runs, starred runs kept forever) and snippets in a searchable sidebar.
+- Command palette, configurable shortcuts, a `⋯` menu (Settings, Projects, Connections, Theme, …); Projects, Connections and Settings open as dialogs. Theme follows the OS or is set to light or dark (`theme` in `settings.json`).
 - Header worker indicator: ready, warming, running, connecting or failed. Status bar: framework and database on the left, PHP time, SQL time and peak memory of the last run on the right.
 - Laravel, Orchestra Testbench (packages), any Composer project, or bare PHP.
 
@@ -50,6 +51,7 @@ Launched from Finder or the Dock, the app reads your login shell's `PATH` once i
 | Shortcut | Command (`shortcuts` key) |
 |---|---|
 | Cmd+R | Run code (`run`) |
+| Cmd+Shift+R | Run the selected lines, or the cursor's line (`run_selection`) |
 | Cmd+. | Cancel run (`cancel_run`) |
 | Cmd+K | Clear output (`clear_output`) |
 | Cmd+T | New tab on the same project (`new_tab`) |
@@ -57,15 +59,18 @@ Launched from Finder or the Dock, the app reads your login shell's `PATH` once i
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (`next_tab`, `previous_tab`) |
 | Cmd+1 … Cmd+8, Cmd+9 | Go to tab 1–8, last tab (`select_tab_1` … `select_tab_9`) |
 | Cmd+O | Open project folder (`open_project`) |
-| Cmd+Shift+O | Recent projects and Sandbox (`show_projects`) |
-| Cmd+Shift+H | History (`show_history`) |
-| Cmd+Shift+S | Snippets (`show_snippets`) |
-| Cmd+S | Save as snippet (`save_snippet`) |
+| Cmd+Shift+O | Projects dialog: recent projects and Sandbox (`show_projects`) |
+| Cmd+B | Toggle the sidebar (`toggle_sidebar`) |
+| Cmd+Shift+H / Cmd+Shift+S | Open the sidebar with its search focused (`show_history`, `show_snippets`) |
+| Cmd+S | Save as snippet, in the sidebar (`save_snippet`) |
+| Cmd+J | Move focus between the editor and the results (`focus_results`) |
 | Cmd+Shift+C | Connections (`show_connections`) |
 | Cmd+, | Settings (`show_settings`) |
 | Ctrl+Space | Show completions (`show_completions`) |
 | Cmd+Shift+P | Command palette (`command_palette`) |
-| Esc | Close the side panel or palette |
+| Esc | Close a dialog or the palette |
+
+With the results focused: Up/Down pick a table row, Left/Right a column, Cmd+C copies the row as JSON, `[` / `]` move between cards, `/` focuses the card's filter and Esc clears it. A key strip at the bottom of the results lists these.
 
 Without a default shortcut (bind them under `shortcuts`): `show_shortcuts`, `theme_system`, `theme_light`, `theme_dark`, `about`.
 
@@ -81,7 +86,7 @@ Override any of them in `settings.json` under `shortcuts`, using gpui key notati
 | Tabs, recent projects, per-project PHP, history | `~/Library/Application Support/tinker-rs` | `~/.local/share/tinker-rs` | `%APPDATA%\tinker-rs` |
 | OPcache file cache | `~/Library/Caches/tinker-rs` | `~/.cache/tinker-rs` | `%LOCALAPPDATA%\tinker-rs` |
 
-`settings.json` keys: `php`, `editor_url` (`{file}`, `{line}`; default PhpStorm), `font_size`, `auto_run`, `autocomplete` (suggest while typing, default on), `run_timeout_secs` (default 30), `max_rows` (rows kept for a top-level list, default 5000; nested lists keep 200), `shortcuts`. Most are also in the Settings panel.
+`settings.json` keys: `php`, `editor_url` (`{file}`, `{line}`; default PhpStorm), `font_size`, `auto_run`, `autocomplete` (suggest while typing, default on), `run_timeout_secs` (default 30), `max_rows` (rows kept for a top-level list, default 5000; nested lists keep 200), `shortcuts`. Most are also in the Settings dialog.
 
 ## Snippets
 
