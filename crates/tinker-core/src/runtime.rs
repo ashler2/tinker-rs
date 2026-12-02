@@ -939,7 +939,7 @@ mod tests {
         let nested = dir.path().join("a");
         std::fs::create_dir(&nested).unwrap();
         let canonical = canonical_project(&nested.join("../a/."));
-        assert_eq!(canonical, nested.canonicalize().unwrap());
+        assert_eq!(canonical, strip_verbatim(nested.canonicalize().unwrap()));
 
         let missing = canonical_project(Path::new("relative/missing"));
         assert!(missing.is_absolute(), "{}", missing.display());
