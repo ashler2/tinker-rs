@@ -8,6 +8,7 @@ pub mod guard;
 pub mod introspect;
 pub mod path_env;
 pub mod php;
+pub mod projects;
 pub mod protocol;
 pub mod queries;
 pub mod runtime;
