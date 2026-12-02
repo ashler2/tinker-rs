@@ -2,6 +2,7 @@ use super::*;
 use crate::views::header::{
     MORE_MENU_ID, PALETTE_BUTTON_ID, SEGMENT_CONNECTION_ID, SEGMENT_PHP_ID, WORKER_ID,
 };
+use crate::views::sidebar::{SIDEBAR_ID, SIDEBAR_NOTICE_ID, SNIPPET_SAVE_GLOBAL_ID};
 use crate::views::tab::WorkerState;
 use tinker_core::storage::ThemeChoice;
 
@@ -189,7 +190,7 @@ fn clicking_history_loads_the_code(cx: &mut TestAppContext) {
 
     h.set_code(cx, "<?php\n'other'");
     h.press(cx, "secondary-shift-h");
-    assert_eq!(h.read(cx, |w, _| w.panel), Some(Panel::History));
+    assert!(h.present(cx, SIDEBAR_ID));
     let row = h.label(cx, row_id("history", 0));
     assert!(row.starts_with("40 + 2 · ok · "), "{row}");
 
@@ -226,6 +227,7 @@ fn snippets_insert_and_save(cx: &mut TestAppContext) {
 
     h.click(cx, row_id("snippet", 0));
     assert_eq!(h.code(cx), "count([1, 2]);");
+    h.press(cx, "secondary-s");
 
     h.set_input(cx, |w| w.snippet_label.clone().unwrap(), "My count");
     h.click(cx, SNIPPET_SAVE_GLOBAL_ID);
@@ -233,7 +235,7 @@ fn snippets_insert_and_save(cx: &mut TestAppContext) {
         w.snippets.iter().map(|s| s.label.clone()).collect()
     });
     assert_eq!(labels, ["Count things", "My count"]);
-    assert!(h.label(cx, NOTICE_ID).starts_with("Saved "));
+    assert!(h.label(cx, SIDEBAR_NOTICE_ID).starts_with("Saved "));
 }
 
 #[gpui_kit::test]

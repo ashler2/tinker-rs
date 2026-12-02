@@ -6,14 +6,14 @@ mod first_run;
 mod layout;
 mod results;
 mod runs;
+mod sidebar;
 
 use crate::persist::{SavedTab, SavedWorkspace};
 use crate::run_state::Status;
 use crate::views::header::{SEGMENT_PROJECT_ID, header_tab_id, tab_close_id};
 use crate::views::palette::{PALETTE_EMPTY_ID, palette_row_id};
 use crate::views::panels::{
-    CONNECTION_LOCAL_ID, CONNECTION_SAVE_ID, NOTICE_ID, SANDBOX_ID, SETTINGS_SAVE_ID,
-    SNIPPET_SAVE_GLOBAL_ID, row_id,
+    CONNECTION_LOCAL_ID, CONNECTION_SAVE_ID, NOTICE_ID, SANDBOX_ID, SETTINGS_SAVE_ID, row_id,
 };
 use crate::views::result::{
     ERROR_ID, OUTPUT_ID, RESULT_ID, STATUS_ID, card_id, section_id, table_button_id,

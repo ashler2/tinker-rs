@@ -10,7 +10,7 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Sizable, StyledExt, TitleBar};
+use gpui_kit::component::{Selectable, Sizable, StyledExt, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use tinker_core::runtime::TargetSpec;
@@ -99,6 +99,15 @@ impl Workspace {
                         .child(theme::icon(IconName::Code, theme::HEADER_ICON)),
                 )
             })
+            .child(
+                Button::new(crate::views::sidebar::SIDEBAR_TOGGLE_ID)
+                    .ghost()
+                    .small()
+                    .icon(IconName::PanelLeft)
+                    .selected(self.sidebar)
+                    .tooltip(format!("Sidebar {}", shortcut("toggle_sidebar", cx)))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
+            )
             .child(self.tab_strip(&tokens, &*cx))
             .child(
                 Button::new(NEW_TAB_ID)
@@ -467,11 +476,7 @@ fn more_menu(cx: &App) -> AnyElement {
                         )
                     },
                 )
-                .separator()
-                .menu_with_icon("Open project…", IconName::Folder, Box::new(OpenProject))
-                .menu_with_icon("Recent projects", IconName::Layers, Box::new(ShowProjects))
-                .menu_with_icon("History", IconName::Clock, Box::new(ShowHistory))
-                .menu_with_icon("Snippets", IconName::Bookmark, Box::new(ShowSnippets))
+                .menu_with_icon("Projects", IconName::Folder, Box::new(ShowProjects))
                 .separator()
                 .menu_with_icon("About tinker-rs", IconName::Info, Box::new(About))
         })

@@ -1,5 +1,4 @@
 use crate::forms::RemoteKind;
-use crate::history::{HistoryRow, now_ms};
 use crate::views::workspace::{Panel, Workspace, path_label};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -9,15 +8,12 @@ use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use tinker_core::runtime::TargetSpec;
-use tinker_core::snippets::SnippetScope;
 use tinker_core::transport::ConnectionKind;
 
 pub const PANEL_ID: &str = "panel";
 pub const NOTICE_ID: &str = "panel-notice";
 pub const SANDBOX_ID: &str = "project-sandbox";
 pub const OPEN_FOLDER_ID: &str = "project-open-folder";
-pub const SNIPPET_SAVE_GLOBAL_ID: &str = "snippet-save-global";
-pub const SNIPPET_SAVE_PROJECT_ID: &str = "snippet-save-project";
 pub const CONNECTION_LOCAL_ID: &str = "connection-local";
 pub const CONNECTION_SAVE_ID: &str = "connection-save";
 pub const CONNECTION_NEW_ID: &str = "connection-new";
@@ -39,8 +35,6 @@ impl Workspace {
     ) -> AnyElement {
         let body = match panel {
             Panel::Projects => self.projects_panel(cx),
-            Panel::History => self.history_panel(cx),
-            Panel::Snippets => self.snippets_panel(cx),
             Panel::Connections => self.connections_panel(cx),
             Panel::Settings => self.settings_panel(cx),
         };
@@ -115,86 +109,6 @@ impl Workspace {
         }
         list.child(muted("Hold Cmd/Ctrl to open in a new tab.", cx))
             .into_any_element()
-    }
-
-    fn history_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div().v_flex().gap_1();
-        if self.history.is_empty() {
-            list = list.child(muted("Runs for this project show up here.", cx));
-        }
-        let now = now_ms();
-        for (index, entry) in self.history.iter().enumerate() {
-            let row = HistoryRow::new(entry, now);
-            let detail = format!("{} · {} · {}", row.status, row.duration, row.when);
-            list = list.child(
-                list_row(
-                    row_id("history", index),
-                    row.summary.clone(),
-                    Some(detail),
-                    false,
-                    cx,
-                    cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        let new_tab = event.modifiers().secondary(cx);
-                        this.load_history(index, new_tab, window, cx)
-                    }),
-                )
-                .aria(row.label()),
-            );
-        }
-        list.child(muted("Click to load, Cmd/Ctrl-click for a new tab.", cx))
-            .into_any_element()
-    }
-
-    fn snippets_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let tab = self.active_tab().read(cx);
-        let has_project = tab.spec.connection.is_local() && tab.spec.project.is_some();
-        let mut panel = div().v_flex().gap_2();
-        if let Some(label) = &self.snippet_label {
-            let mut buttons = div().h_flex().gap_1().child(
-                Button::new(SNIPPET_SAVE_GLOBAL_ID)
-                    .label("Save global")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.save_snippet(SnippetScope::Global, window, cx)
-                    })),
-            );
-            if has_project {
-                buttons = buttons.child(
-                    Button::new(SNIPPET_SAVE_PROJECT_ID)
-                        .label("Save to project")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.save_snippet(SnippetScope::Project, window, cx)
-                        })),
-                );
-            }
-            panel = panel
-                .child(muted("Save the editor's code as a snippet:", cx))
-                .child(Input::new(label))
-                .child(buttons);
-        }
-        if self.snippets.is_empty() {
-            panel = panel.child(muted("No snippets yet.", cx));
-        }
-        for (index, snippet) in self.snippets.iter().enumerate() {
-            let scope = match snippet.scope {
-                SnippetScope::Global => "global",
-                SnippetScope::Project => "project",
-            };
-            let detail = match &snippet.description {
-                Some(description) => format!("{scope} · {description}"),
-                None => scope.to_owned(),
-            };
-            panel = panel.child(list_row(
-                row_id("snippet", index),
-                snippet.label.clone(),
-                Some(detail),
-                false,
-                cx,
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.insert_snippet(index, window, cx)
-                }),
-            ));
-        }
-        panel.into_any_element()
     }
 
     fn connections_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -414,13 +328,6 @@ impl Workspace {
 struct Row {
     element: Stateful<Div>,
     label: SharedString,
-}
-
-impl Row {
-    fn aria(mut self, label: String) -> Self {
-        self.label = label.into();
-        self
-    }
 }
 
 impl IntoElement for Row {

@@ -4,7 +4,7 @@ use crate::forms::{ConnectionInput, RemoteKind, SettingsChange};
 use crate::persist::{SavedTab, SavedWorkspace};
 use crate::views::status_bar::status_bar;
 use crate::views::tab::{SessionSlot, Tab, TabEvent};
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, StyledExt, Theme};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
@@ -25,8 +25,6 @@ const AUTO_RUN_DELAY: Duration = Duration::from_millis(600);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Projects,
-    History,
-    Snippets,
     Connections,
     Settings,
 }
@@ -35,8 +33,6 @@ impl Panel {
     pub fn title(self) -> &'static str {
         match self {
             Panel::Projects => "Projects",
-            Panel::History => "History",
-            Panel::Snippets => "Snippets",
             Panel::Connections => "Connections",
             Panel::Settings => "Settings",
         }
@@ -89,12 +85,15 @@ pub struct Workspace {
     pub settings_form: Option<SettingsForm>,
     pub connection_form: Option<ConnectionForm>,
     pub palette: Option<crate::views::palette::PaletteState>,
+    pub sidebar: bool,
+    pub sidebar_search: Entity<InputState>,
     focus: FocusHandle,
     window_title: String,
     save_task: Option<Task<()>>,
     auto_run_task: Option<Task<()>>,
     _quit: Subscription,
     _appearance: Subscription,
+    _search: Subscription,
 }
 
 impl Workspace {
@@ -152,6 +151,9 @@ impl Workspace {
             this.save_now(cx);
             async {}
         });
+        let sidebar_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search history and snippets"));
+        let search = cx.subscribe(&sidebar_search, |_, _, _: &InputEvent, cx| cx.notify());
         let mut workspace = Self {
             runtime,
             tabs: Vec::new(),
@@ -168,12 +170,15 @@ impl Workspace {
             settings_form: None,
             connection_form: None,
             palette: None,
+            sidebar: false,
+            sidebar_search,
             focus: cx.focus_handle(),
             window_title: String::new(),
             save_task: None,
             auto_run_task: None,
             _quit: quit,
             _appearance: appearance,
+            _search: search,
         };
         let active = saved.active.min(saved.tabs.len().saturating_sub(1));
         for (index, saved_tab) in saved.tabs.iter().enumerate() {
@@ -209,6 +214,11 @@ impl Workspace {
         cx.observe(&tab, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&tab, |this, tab, event: &TabEvent, cx| match event {
             TabEvent::Edited => this.tab_edited(tab, cx),
+            TabEvent::HistoryRecorded => {
+                if this.sidebar && this.active_tab() == &tab {
+                    this.refresh_lists(cx);
+                }
+            }
         })
         .detach();
         self.tabs.push(tab.clone());
@@ -280,7 +290,7 @@ impl Workspace {
 
     fn tab_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_tab().update(cx, |tab, cx| tab.ensure_open(cx));
-        if self.panel.is_some() {
+        if self.panel.is_some() || self.sidebar {
             self.refresh_lists(cx);
         }
         self.focus_editor(window, cx);
@@ -420,10 +430,6 @@ impl Workspace {
             Panel::Settings => self.build_settings_form(window, cx),
             Panel::Connections if self.connection_form.is_none() => {
                 self.edit_connection(None, window, cx)
-            }
-            Panel::Snippets if self.snippet_label.is_none() => {
-                self.snippet_label =
-                    Some(cx.new(|cx| InputState::new(window, cx).placeholder("Snippet label")));
             }
             _ => {}
         }
@@ -819,7 +825,7 @@ fn local_project(tab: &Tab) -> Option<String> {
 }
 
 /// The history file a tab's runs go to.
-fn history_key(tab: &Tab) -> Option<String> {
+pub(crate) fn history_key(tab: &Tab) -> Option<String> {
     if let Some(session) = tab.session() {
         return session.info().history_key.clone();
     }
@@ -855,6 +861,9 @@ impl Render for Workspace {
             self.window_title = title;
         }
         let mut body = div().h_flex().flex_1().min_h_0();
+        if self.sidebar {
+            body = body.child(self.render_sidebar(cx));
+        }
         if let Some(panel) = self.panel {
             body = body.child(
                 div()
@@ -902,21 +911,18 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowProjects, window, cx| {
                 this.toggle_panel(Panel::Projects, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ShowHistory, window, cx| {
-                this.toggle_panel(Panel::History, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ShowSnippets, window, cx| {
-                this.toggle_panel(Panel::Snippets, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &SaveSnippet, window, cx| {
-                if this.panel != Some(Panel::Snippets) {
-                    this.toggle_panel(Panel::Snippets, window, cx);
-                }
-                if let Some(input) = &this.snippet_label {
-                    let focus = input.read(cx).focus_handle(cx);
-                    window.focus(&focus, cx);
-                }
-            }))
+            .on_action(
+                cx.listener(|this, _: &ShowHistory, window, cx| this.search_sidebar(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ShowSnippets, window, cx| this.search_sidebar(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SaveSnippet, window, cx| this.start_snippet(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ShowConnections, window, cx| {
                 this.toggle_panel(Panel::Connections, window, cx)
             }))

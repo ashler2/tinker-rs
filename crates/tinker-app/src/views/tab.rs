@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use tinker_core::runtime::{
     CancelHandle, Outcome, RunEvent, RunSummary, Runtime, Session, TargetSpec, Timings, WarmState,
 };
+use tinker_core::storage::HistoryEntry;
 use tinker_core::transport::{ConnectionKind, Environment};
 
 /// What the header's worker indicator shows.
@@ -130,6 +131,7 @@ const COMPLETIONS_STALE: Duration = Duration::from_secs(30);
 
 pub enum TabEvent {
     Edited,
+    HistoryRecorded,
 }
 
 /// One editor with its own target, session and results.
@@ -530,14 +532,7 @@ impl Tab {
                 {
                     self.refresh_completions(cx);
                 }
-                if let Some(session) = self.session().cloned() {
-                    let code = code.to_owned();
-                    let summary = summary.clone();
-                    cx.background_spawn(async move {
-                        let _ = session.record_history(&code, &summary);
-                    })
-                    .detach();
-                }
+                self.record_history(code, summary, cx);
             }
             self.run.apply(event);
         }
@@ -545,6 +540,36 @@ impl Tab {
             self.set_diagnostics(cx);
         }
         cx.notify();
+    }
+
+    /// Appends the run to the target's history, with its connection and environment.
+    fn record_history(&self, code: &str, summary: &RunSummary, cx: &mut Context<Self>) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        let key = session.info().history_key.clone();
+        let connection = &self.spec.connection;
+        let entry = HistoryEntry {
+            code: code.to_owned(),
+            time: crate::history::now_ms(),
+            status: summary.outcome.as_str().to_owned(),
+            duration_ms: summary
+                .timings
+                .php_ms
+                .unwrap_or(summary.timings.total.as_secs_f64() * 1000.0),
+            connection: (!connection.is_local()).then(|| connection.name.clone()),
+            env: connection.env,
+            ..HistoryEntry::default()
+        };
+        let storage = self.runtime.storage().clone();
+        let write =
+            cx.background_spawn(async move { storage.append_history(key.as_deref(), entry) });
+        cx.spawn(async move |this, cx| {
+            if write.await.is_ok() {
+                let _ = this.update(cx, |_, cx| cx.emit(TabEvent::HistoryRecorded));
+            }
+        })
+        .detach();
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
