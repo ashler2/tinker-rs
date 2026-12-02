@@ -31,15 +31,12 @@ pub struct Card {
 }
 
 impl Card {
+    /// `Result`, `dump` or `dump label`; the line is shown beside it.
     pub fn title(&self) -> String {
-        let name = match (self.kind, &self.label) {
+        match (self.kind, &self.label) {
             (CardKind::Result, _) => "Result".to_owned(),
             (CardKind::Dump, Some(label)) => format!("dump {label}"),
             (CardKind::Dump, None) => "dump".to_owned(),
-        };
-        match self.line {
-            Some(line) => format!("{name} · line {line}"),
-            None => name,
         }
     }
 }
@@ -360,6 +357,64 @@ impl RunState {
     }
 }
 
+/// The PHP expression a card shows, for "copy path": the argument of a one-argument `dump()`
+/// on its line, or the code's last line for the result; `$value` when it can't tell.
+pub fn card_expression(code: &str, card: &Card) -> String {
+    let expression = match card.kind {
+        CardKind::Dump => card
+            .line
+            .and_then(|line| code.lines().nth(line.checked_sub(1)? as usize))
+            .and_then(dump_argument),
+        CardKind::Result => result_line(code).and_then(|line| {
+            let text = code.lines().nth(line as usize - 1)?.trim();
+            let text = text.strip_prefix("return ").unwrap_or(text);
+            let text = text.strip_suffix(';').unwrap_or(text).trim();
+            (!text.is_empty() && !text.contains(';')).then(|| text.to_owned())
+        }),
+    };
+    expression.unwrap_or_else(|| "$value".to_owned())
+}
+
+/// The line the result's statement starts on, when it fits on the last line of `code`.
+pub fn result_line(code: &str) -> Option<u32> {
+    let (index, text) = code
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .last()?;
+    let text = text.trim();
+    let continues = ["->", "?->", ")", "]", ".", "}", "?", ":"]
+        .iter()
+        .any(|p| text.starts_with(p));
+    (!continues && !text.starts_with("<?php") && !text.starts_with("//"))
+        .then_some(index as u32 + 1)
+}
+
+fn dump_argument(line: &str) -> Option<String> {
+    let line = line.trim();
+    let inner = line
+        .strip_prefix("dump(")
+        .and_then(|rest| rest.strip_suffix(");").or_else(|| rest.strip_suffix(')')))?
+        .trim();
+    let mut depth = 0i32;
+    let mut quote = None;
+    for c in inner.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, ',') if depth == 0 => return None,
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    (!inner.is_empty() && depth == 0).then(|| inner.to_owned())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameGroup {
     Frame(usize),
@@ -491,7 +546,7 @@ mod tests {
         assert_eq!(state.warm, Some(true));
         assert_eq!(state.output_text(), "hiraw\n");
         assert_eq!(state.cards.len(), 2);
-        assert_eq!(state.cards[0].title(), "dump x · line 2");
+        assert_eq!(state.cards[0].title(), "dump x");
         assert_eq!(state.cards[1].title(), "Result");
         assert_eq!(state.result(), Some(&int(2)));
         assert_eq!(state.query_time_ms(), 1.25);
@@ -531,6 +586,36 @@ mod tests {
         );
         assert_eq!(state.output_text(), "Processing 240 orders\nnext\nafter\n");
         assert_eq!(format_stamp(SystemTime::now()).len(), "10:51:07.112".len());
+    }
+
+    #[test]
+    fn card_expressions_come_from_the_code() {
+        let card = |kind, line| Card {
+            kind,
+            line,
+            label: None,
+            file: None,
+            value: Node::Null,
+        };
+        let code = "<?php\ndump(User::where('a', 1)->first());\ndump($a, $b);\nUser::all()";
+        assert_eq!(
+            card_expression(code, &card(CardKind::Dump, Some(2))),
+            "User::where('a', 1)->first()"
+        );
+        assert_eq!(
+            card_expression(code, &card(CardKind::Dump, Some(3))),
+            "$value"
+        );
+        assert_eq!(
+            card_expression(code, &card(CardKind::Result, None)),
+            "User::all()"
+        );
+        assert_eq!(result_line(code), Some(4));
+        assert_eq!(result_line("$a = 1;\n$a\n    ->b()"), None);
+        assert_eq!(
+            card_expression("$x = 1; $x", &card(CardKind::Result, None)),
+            "$value"
+        );
     }
 
     #[test]

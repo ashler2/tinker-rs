@@ -153,6 +153,21 @@ impl Default for Tokens {
     }
 }
 
+/// Colour of a result value: strings in the text colour, numbers, bools and null tinted.
+pub fn value_color(node: &tinker_core::protocol::Node, palette: &Palette) -> Hsla {
+    tone_color(crate::value_tree::tone(node), palette)
+}
+
+pub fn tone_color(tone: crate::value_tree::Tone, palette: &Palette) -> Hsla {
+    use crate::value_tree::Tone;
+    match tone {
+        Tone::Str | Tone::Other => palette.fg,
+        Tone::Num => palette.v_num,
+        Tone::Bool => palette.v_bool,
+        Tone::Null => palette.v_null,
+    }
+}
+
 pub fn icon(name: IconName, size: Pixels) -> Icon {
     Icon::new(name).size(size).flex_shrink_0()
 }
@@ -269,6 +284,23 @@ mod tests {
             tokens.for_choice(ThemeChoice::System, WindowAppearance::Light),
             &tokens.light
         );
+    }
+
+    #[test]
+    fn value_colours_tint_only_numbers_bools_and_null() {
+        use super::value_color;
+        use tinker_core::protocol::Node;
+        let p = Palette::dark();
+        let string = Node::String {
+            v: "x".into(),
+            len: 1,
+            truncated: false,
+        };
+        assert_eq!(value_color(&string, &p), p.fg);
+        assert_eq!(value_color(&Node::Int { v: 1 }, &p), p.v_num);
+        assert_eq!(value_color(&Node::Float { v: "1.5".into() }, &p), p.v_num);
+        assert_eq!(value_color(&Node::Bool { v: true }, &p), p.v_bool);
+        assert_eq!(value_color(&Node::Null, &p), p.v_null);
     }
 
     #[test]

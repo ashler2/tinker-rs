@@ -74,20 +74,30 @@ pub enum Section {
     Output,
 }
 
+/// How a card shows its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardMode {
+    Tree,
+    Text,
+    Table,
+}
+
 /// Table view state of one result card.
 pub struct TableUi {
     pub data: Rc<TableData>,
+    /// `$hidden` columns left out until the card is revealed.
+    pub hidden: usize,
     pub widths: Vec<usize>,
     pub sort: Option<Sort>,
     pub filter: Entity<InputState>,
     /// Data row indexes after filter and sort.
     pub view: Rc<Vec<usize>>,
-    /// Showing the tree instead of the table.
-    pub tree: bool,
     pub selected: Option<usize>,
     /// Column picked with ←→ in the results pane.
     pub column: Option<usize>,
     pub scroll: UniformListScrollHandle,
+    /// The table's horizontal scroll.
+    pub h_scroll: ScrollHandle,
     _filter_changes: Subscription,
 }
 
@@ -102,7 +112,14 @@ impl TableUi {
 #[derive(Default)]
 pub struct ResultView {
     pub section: Section,
-    pub plain: bool,
+    /// Cards switched away from their default mode.
+    pub modes: HashMap<usize, CardMode>,
+    /// Cards whose `$hidden` attributes are shown.
+    pub revealed: HashSet<usize>,
+    /// Cards folded down to their header.
+    pub collapsed: HashSet<usize>,
+    /// The card expanded to fill the results pane.
+    pub expanded: Option<usize>,
     pub expansions: HashMap<usize, Expansion>,
     pub open_vendor_groups: HashSet<usize>,
     pub highlighted: Option<u64>,
@@ -119,7 +136,6 @@ impl ResultView {
     fn reset(&mut self) {
         *self = Self {
             section: self.section,
-            plain: self.plain,
             scroll: self.scroll.clone(),
             ..Self::default()
         };
@@ -409,6 +425,11 @@ impl Tab {
         self.session()
             .and_then(|s| s.info().project.as_deref())
             .or(self.spec.project.as_deref())
+    }
+
+    /// The code that was last run.
+    pub fn ran_code(&self) -> String {
+        self.ran_code.clone()
     }
 
     /// A line of the code that was last run.
@@ -710,12 +731,11 @@ impl Tab {
         if let Some((card, path)) = found {
             let expansion = self.view.expansions.entry(card).or_default();
             expansion.reveal(&path);
-            let rows = value_tree::rows(&self.run.cards[card].value, expansion);
+            let revealed = self.view.revealed.contains(&card);
+            let rows = value_tree::rows(&self.run.cards[card].value, expansion, revealed);
             if let Some(row) = rows.iter().position(|r| r.path == path) {
                 self.view.pending_scroll = Some((card, row));
-                if let Some(table) = self.view.tables.get_mut(&card) {
-                    table.tree = true;
-                }
+                self.view.modes.insert(card, CardMode::Tree);
             }
         }
         cx.notify();
@@ -731,6 +751,7 @@ impl Tab {
             let Some(data) = TableData::from_node(&card.value) else {
                 continue;
             };
+            let hidden = data.hidden.len();
             let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows"));
             let changes = cx.subscribe(&filter, move |tab, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change)
@@ -747,13 +768,14 @@ impl Tab {
                 TableUi {
                     widths: data.column_chars(),
                     data: Rc::new(data),
+                    hidden,
                     sort: None,
                     filter,
                     view,
-                    tree: false,
                     selected: None,
                     column: None,
                     scroll: UniformListScrollHandle::new(),
+                    h_scroll: ScrollHandle::new(),
                     _filter_changes: changes,
                 },
             );
@@ -766,7 +788,10 @@ impl Tab {
         };
         let child = crate::views::result::leading_children(self) + card;
         let expansion = self.view.expansions.get(&card).cloned().unwrap_or_default();
-        let rows = value_tree::rows(&self.run.cards[card].value, &expansion).len();
+        let revealed = self.view.revealed.contains(&card);
+        let rows =
+            crate::views::result::tree_rows(&self.run.cards[card].value, &expansion, revealed)
+                .len();
         let scroll = &self.view.scroll;
         if rows > crate::views::result::TREE_VIRTUAL_ROWS {
             if let Some(tree) = self.view.tree_scrolls.get(&card) {
@@ -813,13 +838,133 @@ impl Tab {
         if let Some(card) = self.view.active_card.filter(|&card| card < count) {
             return Some(card);
         }
-        let table = (0..count).find(|card| self.view.tables.get(card).is_some_and(|t| !t.tree));
+        if let Some(card) = self.view.expanded.filter(|&card| card < count) {
+            return Some(card);
+        }
+        let table = (0..count).find(|&card| self.card_mode(card) == CardMode::Table);
         Some(table.unwrap_or(0))
+    }
+
+    /// The mode a card shows: the one picked, else Table for tabular values, else Tree.
+    pub fn card_mode(&self, card: usize) -> CardMode {
+        match self.view.modes.get(&card) {
+            Some(&mode) if mode != CardMode::Table || self.view.tables.contains_key(&card) => mode,
+            _ if self.view.tables.contains_key(&card) => CardMode::Table,
+            _ => CardMode::Tree,
+        }
+    }
+
+    pub fn set_card_mode(&mut self, card: usize, mode: CardMode, cx: &mut Context<Self>) {
+        self.view.modes.insert(card, mode);
+        cx.notify();
     }
 
     fn key_table(&mut self) -> Option<&mut TableUi> {
         let card = self.key_card()?;
-        self.view.tables.get_mut(&card).filter(|table| !table.tree)
+        if self.card_mode(card) != CardMode::Table {
+            return None;
+        }
+        self.view.tables.get_mut(&card)
+    }
+
+    pub fn is_revealed(&self, card: usize) -> bool {
+        self.view.revealed.contains(&card)
+    }
+
+    /// Shows or masks a card's `$hidden` attributes, keeping its table's sort and filter.
+    pub fn toggle_reveal(&mut self, card: usize, cx: &mut Context<Self>) {
+        if !self.view.revealed.remove(&card) {
+            self.view.revealed.insert(card);
+        }
+        let revealed = self.is_revealed(card);
+        if let (Some(table), Some(value)) =
+            (self.view.tables.get_mut(&card), self.run.cards.get(card))
+        {
+            let node = if revealed {
+                value.value.revealed()
+            } else {
+                value.value.clone()
+            };
+            if let Some(data) = TableData::from_node(&node) {
+                table.widths = data.column_chars();
+                table.data = Rc::new(data);
+                table.column = None;
+                table.refresh(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The card's value as it may be shown or copied: `$hidden` values only once revealed.
+    pub fn shown_value(&self, card: usize) -> Option<tinker_core::protocol::Node> {
+        let value = &self.run.cards.get(card)?.value;
+        Some(if self.is_revealed(card) {
+            value.revealed()
+        } else {
+            value.without_hidden()
+        })
+    }
+
+    pub fn toggle_collapsed(&mut self, card: usize, cx: &mut Context<Self>) {
+        if !self.view.collapsed.remove(&card) {
+            self.view.collapsed.insert(card);
+        }
+        cx.notify();
+    }
+
+    pub fn expand_card(&mut self, card: usize, cx: &mut Context<Self>) {
+        self.view.expanded = Some(card);
+        self.view.active_card = Some(card);
+        self.view.collapsed.remove(&card);
+        cx.notify();
+    }
+
+    pub fn leave_expanded(&mut self, cx: &mut Context<Self>) {
+        if let Some(card) = self.view.expanded.take() {
+            let child = crate::views::result::leading_children(self) + card;
+            self.view.scroll.scroll_to_item(child);
+        }
+        cx.notify();
+    }
+
+    /// Copies a card: its text form, or CSV in table mode.
+    pub fn copy_card(&self, card: usize, cx: &mut Context<Self>) {
+        if self.card_mode(card) == CardMode::Table {
+            self.copy_table_csv(card, cx);
+        } else if let Some(value) = self.shown_value(card) {
+            cx.write_to_clipboard(ClipboardItem::new_string(crate::plain::value(&value)));
+        }
+    }
+
+    /// Copies one tree row's value, or with `path_only` its PHP access path. Masked rows copy
+    /// nothing.
+    pub fn copy_value(&self, card: usize, path: &str, path_only: bool, cx: &mut Context<Self>) {
+        let Some(c) = self.run.cards.get(card) else {
+            return;
+        };
+        let revealed = self.is_revealed(card);
+        if value_tree::is_secret_path(path) && !revealed {
+            return;
+        }
+        let text = if path_only {
+            let Some(access) = value_tree::access_path(&c.value, path, revealed) else {
+                return;
+            };
+            format!(
+                "{}{access}",
+                crate::run_state::card_expression(&self.ran_code, c)
+            )
+        } else {
+            let Some(node) = value_tree::node_at(&c.value, path, revealed) else {
+                return;
+            };
+            crate::table::copy_text(&if revealed {
+                node.revealed()
+            } else {
+                node.without_hidden()
+            })
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
     fn move_row(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -878,9 +1023,12 @@ impl Tab {
         }
     }
 
-    /// Esc in results: clears the filter and returns focus to the pane.
+    /// Esc in results: leaves an expanded card (keeping its filter), else clears the filter,
+    /// and returns focus to the pane.
     fn results_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(table) = self.key_table()
+        if self.view.expanded.is_some() {
+            self.leave_expanded(cx);
+        } else if let Some(table) = self.key_table()
             && !table.filter.read(cx).value().is_empty()
         {
             let filter = table.filter.clone();

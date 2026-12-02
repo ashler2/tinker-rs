@@ -1,11 +1,11 @@
 use crate::plain;
 use crate::run_state::{
-    Card, FrameGroup, RunState, Status, StreamKind, StreamLine, WarningGroup, format_ms,
-    format_stamp, group_frames, short_path,
+    Card, CardKind, FrameGroup, RunState, Status, StreamKind, StreamLine, WarningGroup, format_ms,
+    format_stamp, group_frames, result_line, short_path,
 };
 use crate::theme::{self, Palette};
-use crate::value_tree::{self, Row};
-use crate::views::tab::{Section, Tab, TableUi};
+use crate::value_tree::{self, Row, Tone};
+use crate::views::tab::{CardMode, Section, Tab, TableUi};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -14,14 +14,13 @@ use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledE
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::rc::Rc;
-use tinker_core::protocol::{Exception, Phase, Query, Warning};
+use tinker_core::protocol::{Exception, Node, Phase, Query, Warning};
 use tinker_core::runtime::Outcome;
 
 pub const RESULT_ID: &str = "result";
 pub const STATUS_ID: &str = "run-status";
 pub const ERROR_ID: &str = "error-card";
 pub const OUTPUT_ID: &str = "output";
-pub const PLAIN_ID: &str = "plain-toggle";
 
 pub fn card_id(index: usize) -> ElementId {
     ElementId::Name(format!("card-{index}").into())
@@ -194,20 +193,6 @@ fn results_header(tab: &Tab, tokens: &Palette, cx: &mut Context<Tab>) -> AnyElem
                         .cleanable(true),
                 )
                 .id(OUTPUT_FIND_ID),
-        );
-    }
-    if tab.view.section == Section::Result {
-        header = header.child(
-            Button::new(PLAIN_ID)
-                .ghost()
-                .xsmall()
-                .icon(IconName::TextAlignStart)
-                .tooltip("Plain text")
-                .selected(tab.view.plain)
-                .on_click(cx.listener(|tab, _, _, cx| {
-                    tab.view.plain = !tab.view.plain;
-                    cx.notify();
-                })),
         );
     }
     header
@@ -443,6 +428,12 @@ fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
     }
     let tokens = theme::tokens(cx);
     list.extend(warnings_strip(tab, &tokens, cx));
+    if let Some(index) = tab.view.expanded.filter(|&i| i < run.cards.len()) {
+        return vec![
+            back_chip(&tokens, cx),
+            value_card(tab, index, &run.cards[index], cx),
+        ];
+    }
     for (index, card) in run.cards.iter().enumerate() {
         list.push(value_card(tab, index, card, cx));
     }
@@ -450,6 +441,37 @@ fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
         list.push(empty_state(tab, cx));
     }
     list
+}
+
+/// "← Results esc" above an expanded card.
+fn back_chip(tokens: &Palette, cx: &mut Context<Tab>) -> AnyElement {
+    div()
+        .h_flex()
+        .child(
+            div()
+                .id("back-to-results")
+                .h_flex()
+                .flex_none()
+                .gap_2()
+                .h(px(24.))
+                .px_2()
+                .rounded(theme::RADIUS)
+                .bg(tokens.surface_3)
+                .text_size(theme::META_TEXT)
+                .cursor_pointer()
+                .child(theme::icon(IconName::ArrowLeft, theme::ICON))
+                .child("Results")
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(tokens.muted)
+                        .child("esc"),
+                )
+                .on_click(cx.listener(|tab, _, _, cx| tab.leave_expanded(cx)))
+                .test_support()
+                .aria_label("Results esc"),
+        )
+        .into_any_element()
 }
 
 fn problem_card(title: &str, message: &str, cx: &App) -> Div {
@@ -641,52 +663,341 @@ fn frame_row(
     row
 }
 
-fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> AnyElement {
-    let theme = cx.theme();
-    let (border, muted) = (theme.border, theme.muted_foreground);
-    let text = plain::value(&card.value);
-    let mut label = format!("{}: {}", card.title(), text);
-    label.truncate(label.floor_char_boundary(300));
+pub fn card_element_id(name: &str, card: usize) -> ElementId {
+    ElementId::Name(format!("{name}-{card}").into())
+}
 
+pub const BACK_CHIP_ID: &str = "back-chip";
+
+/// Id of the folded "hidden (n)" row: `hidden-row-{card}` for the card's own model.
+pub fn hidden_row_id(card: usize, path: &str) -> ElementId {
+    nested_id("hidden-row", card, path)
+}
+
+pub fn reveal_id(card: usize, path: &str) -> ElementId {
+    nested_id("reveal", card, path)
+}
+
+fn nested_id(name: &str, card: usize, path: &str) -> ElementId {
+    if path == format!("0/{}", value_tree::HIDDEN_SEGMENT) {
+        card_element_id(name, card)
+    } else {
+        ElementId::Name(format!("{name}-{card}-{path}").into())
+    }
+}
+
+pub fn copy_value_id(card: usize, path: &str) -> ElementId {
+    ElementId::Name(format!("copy-value-{card}-{path}").into())
+}
+
+/// Type badge text: `model`, `collection(10)`, `array(3)`, `int`...
+pub fn type_badge(node: &Node) -> String {
+    match node {
+        Node::Array(items) => format!("array({})", items.count),
+        Node::Collection { items, .. } => format!("collection({})", items.count),
+        Node::Model { .. } => "model".into(),
+        Node::Object { .. } => "object".into(),
+        Node::Null => "null".into(),
+        Node::Bool { .. } => "bool".into(),
+        Node::Int { .. } => "int".into(),
+        Node::Float { .. } => "float".into(),
+        Node::String { .. } => "string".into(),
+        Node::Ref { .. } => "ref".into(),
+        Node::Closure { .. } => "closure".into(),
+        Node::Enum { .. } => "enum".into(),
+        Node::DateTime { .. } => "date".into(),
+        Node::Resource { .. } => "resource".into(),
+    }
+}
+
+/// Muted class meta in a card header: `App\Models\User #1169`.
+fn class_meta(node: &Node) -> Option<String> {
+    match node {
+        Node::Collection { items, .. } => {
+            let row = items.items.first().map(|item| &item.v);
+            match row {
+                Some(Node::Model { class, .. } | Node::Object { class, .. }) => Some(class.clone()),
+                _ => None,
+            }
+        }
+        Node::Model { class, id, .. } | Node::Object { class, id, .. } => {
+            Some(format!("{class} #{id}"))
+        }
+        Node::Enum { class, .. } | Node::DateTime { class, .. } | Node::Ref { class, .. } => {
+            Some(class.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Tree rows for a card body: a container's own row is the card header, so only its children.
+pub fn tree_rows(node: &Node, expansion: &value_tree::Expansion, revealed: bool) -> Vec<Row> {
+    let mut rows = value_tree::rows(node, expansion, revealed);
+    if rows.len() > 1 && rows[0].expandable {
+        rows.remove(0);
+        for row in &mut rows {
+            row.depth -= 1;
+        }
+    }
+    rows
+}
+
+fn header_button(id: ElementId, icon: IconName, tooltip: &str) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .icon(theme::icon(icon, theme::ICON))
+        .tooltip(tooltip.to_owned())
+}
+
+fn badge(text: String, tokens: &Palette) -> Div {
+    div()
+        .flex_none()
+        .px_2()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(tokens.border_strong)
+        .text_size(theme::META_TEXT)
+        .text_color(tokens.muted)
+        .child(text)
+}
+
+fn mode_button(index: usize, mode: CardMode, current: CardMode, cx: &mut Context<Tab>) -> Button {
+    let (name, label, icon) = match mode {
+        CardMode::Tree => ("mode-tree", "Tree", IconName::ListTree),
+        CardMode::Table => ("mode-table", "Table", IconName::Table),
+        CardMode::Text => ("mode-text", "Text", IconName::TextAlignStart),
+    };
+    let button = Button::new(table_button_id(index, name))
+        .ghost()
+        .xsmall()
+        .icon(theme::icon(icon, theme::ICON))
+        .selected(mode == current);
+    let button = if mode == current {
+        button.label(label)
+    } else {
+        button.tooltip(label)
+    };
+    button.on_click(cx.listener(move |tab, _, _, cx| tab.set_card_mode(index, mode, cx)))
+}
+
+fn card_header(
+    tab: &Tab,
+    index: usize,
+    card: &Card,
+    mode: CardMode,
+    tokens: &Palette,
+    cx: &mut Context<Tab>,
+) -> AnyElement {
+    let collapsed = tab.view.collapsed.contains(&index);
+    let expanded = tab.view.expanded == Some(index);
+    let line = match card.kind {
+        CardKind::Dump => card.line,
+        CardKind::Result => result_line(&tab.ran_code()),
+    };
     let mut head = div()
         .h_flex()
-        .gap_2()
-        .text_sm()
-        .text_color(muted)
-        .child(card.title());
+        .flex_wrap()
+        .min_h(theme::PANE_HEADER)
+        .flex_none()
+        .gap_x_2()
+        .px_1()
+        .py(px(3.))
+        .bg(tokens.surface_2)
+        .when(!collapsed, |s| s.border_b_1().border_color(tokens.border))
+        .text_size(theme::META_TEXT)
+        .child(
+            header_button(
+                card_element_id("collapse", index),
+                if collapsed {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                },
+                if collapsed { "Show" } else { "Fold" },
+            )
+            .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_collapsed(index, cx))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_semibold()
+                .text_color(tokens.fg)
+                .child(card.title()),
+        );
+    if let Some(line) = line {
+        head = head.child(
+            div()
+                .id(card_element_id("card-line", index))
+                .flex_none()
+                .text_color(tokens.muted)
+                .underline()
+                .cursor_pointer()
+                .child(format!("line {line}"))
+                .on_click(cx.listener(move |tab, _, window, cx| tab.go_to_line(line, window, cx))),
+        );
+    }
+    head = head.child(
+        badge(type_badge(&card.value), tokens)
+            .id(card_element_id("card-type", index))
+            .test_support()
+            .aria_label(type_badge(&card.value)),
+    );
     if let Some((file, line)) = &card.file {
         let (file, line) = (file.clone(), *line);
         head = head.child(
             div()
                 .id(ElementId::Name(format!("card-file-{index}").into()))
+                .flex_none()
+                .text_color(tokens.muted)
                 .cursor_pointer()
                 .hover(|style| style.underline())
                 .child(format!("{}:{line}", short_path(&file, tab.spec_project())))
                 .on_click(cx.listener(move |tab, _, _, _| tab.open_in_editor(&file, line))),
         );
+    } else if let Some(meta) = class_meta(&card.value) {
+        head = head.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(tokens.muted)
+                .child(meta),
+        );
     }
-
     let table = tab.view.tables.get(&index);
-    let mut controls = None;
-    let body = if tab.view.plain {
-        div()
-            .font_family(mono(cx))
-            .text_size(code_size(cx))
-            .whitespace_normal()
-            .children(
-                text.lines()
-                    .map(|line| div().min_h(px(16.)).child(line.replace(' ', "\u{a0}"))),
-            )
-            .into_any_element()
-    } else if let Some(table) = table {
-        controls = Some(table_controls(index, table, cx));
-        if table.tree {
-            tree_body(tab, index, card, cx)
-        } else {
-            table_body(index, table, cx)
-        }
+    if let Some(table) = table.filter(|t| t.hidden > 0) {
+        let revealed = tab.is_revealed(index);
+        let label = format!("+{} hidden", table.hidden);
+        head = head.child(
+            Button::new(card_element_id("hidden-chip", index))
+                .ghost()
+                .xsmall()
+                .icon(theme::icon(
+                    if revealed {
+                        IconName::Eye
+                    } else {
+                        IconName::EyeOff
+                    },
+                    theme::ICON,
+                ))
+                .label(label)
+                .selected(revealed)
+                .tooltip(if revealed {
+                    "Hide $hidden columns"
+                } else {
+                    "Show $hidden columns"
+                })
+                .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_reveal(index, cx))),
+        );
+    }
+    if let Some(table) = table.filter(|_| mode == CardMode::Table) {
+        let count = table.data.count_label(table.view.len());
+        head = head.child(
+            div().flex_none().w(px(200.)).child(
+                Input::new(&table.filter)
+                    .xsmall()
+                    .prefix(theme::icon(IconName::ListFilter, theme::ICON))
+                    .suffix(
+                        div()
+                            .id(table_id(index))
+                            .test_support()
+                            .aria_label(count.clone())
+                            .text_size(theme::META_TEXT)
+                            .text_color(tokens.muted)
+                            .child(count)
+                            .into_any_element(),
+                    ),
+            ),
+        );
+    }
+    head = head.child(div().flex_1());
+    let mut modes = div().h_flex().flex_none().gap_0p5();
+    modes = modes.child(mode_button(index, CardMode::Tree, mode, cx));
+    if table.is_some() {
+        modes = modes.child(mode_button(index, CardMode::Table, mode, cx));
+    }
+    modes = modes.child(mode_button(index, CardMode::Text, mode, cx));
+    let copy_id = if mode == CardMode::Table {
+        table_button_id(index, "copy-csv")
     } else {
-        tree_body(tab, index, card, cx)
+        card_element_id("copy-card", index)
+    };
+    if let Some(table) = table.filter(|t| mode == CardMode::Table && t.selected.is_some()) {
+        head = head.child(
+            header_button(
+                table_button_id(index, "copy-row"),
+                IconName::Braces,
+                "Copy row as JSON",
+            )
+            .on_click(cx.listener(move |tab, _, _, cx| tab.copy_table_row(index, cx))),
+        );
+    }
+    head.child(modes)
+        .child(
+            header_button(
+                copy_id,
+                IconName::Copy,
+                if mode == CardMode::Table {
+                    "Copy as CSV"
+                } else {
+                    "Copy"
+                },
+            )
+            .on_click(cx.listener(move |tab, _, _, cx| tab.copy_card(index, cx))),
+        )
+        .child(
+            header_button(card_element_id("pin", index), IconName::Pin, "Pin this run")
+                .disabled(true),
+        )
+        .child(if expanded {
+            header_button(BACK_CHIP_ID.into(), IconName::Minimize, "Back to results")
+                .on_click(cx.listener(|tab, _, _, cx| tab.leave_expanded(cx)))
+                .into_any_element()
+        } else {
+            header_button(
+                card_element_id("expand", index),
+                IconName::Maximize2,
+                "Expand",
+            )
+            .on_click(cx.listener(move |tab, _, _, cx| tab.expand_card(index, cx)))
+            .into_any_element()
+        })
+        .into_any_element()
+}
+
+fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> AnyElement {
+    let tokens = theme::tokens(cx);
+    let shown = tab.shown_value(index).unwrap_or(Node::Null);
+    let text = plain::value(&shown);
+    let title = match card.line {
+        Some(line) => format!("{} · line {line}", card.title()),
+        None => card.title(),
+    };
+    let mut label = format!("{title}: {text}");
+    label.truncate(label.floor_char_boundary(300));
+    let mode = tab.card_mode(index);
+    let header = card_header(tab, index, card, mode, &tokens, cx);
+
+    let body = if tab.view.collapsed.contains(&index) {
+        None
+    } else {
+        Some(match (mode, tab.view.tables.get(&index)) {
+            (CardMode::Text, _) => div()
+                .id(card_element_id("card-text", index))
+                .test_support()
+                .aria_label(text.clone())
+                .p_2()
+                .font_family(mono(cx))
+                .text_size(code_size(cx))
+                .whitespace_normal()
+                .children(
+                    text.lines()
+                        .map(|line| div().min_h(px(16.)).child(line.replace(' ', "\u{a0}"))),
+                )
+                .into_any_element(),
+            (CardMode::Table, Some(table)) => table_body(tab, index, table, &tokens, cx),
+            _ => tree_body(tab, index, card, cx),
+        })
     };
 
     div()
@@ -694,26 +1005,26 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
         .test_support()
         .aria_label(label)
         .v_flex()
-        .gap_1()
-        .p_2()
-        .rounded_md()
+        .flex_none()
+        .overflow_hidden()
+        .rounded(theme::RADIUS)
         .border_1()
-        .border_color(border)
-        .child(head)
-        .children(controls)
-        .child(body)
+        .border_color(tokens.border)
+        .child(header)
+        .children(body)
         .into_any_element()
 }
 
 /// Height of one tree or table row; fixed so long lists can be virtualised.
 pub fn row_height(cx: &App) -> Pixels {
-    px((code_size(cx).as_f32() * 1.6).round())
+    px((code_size(cx).as_f32() * 1.6).round()).max(px(24.))
 }
 
 /// Trees with more rows than this scroll inside their card, rendering only what is visible.
 pub const TREE_VIRTUAL_ROWS: usize = 40;
 const TREE_VISIBLE_ROWS: usize = 24;
 const TABLE_VISIBLE_ROWS: usize = 16;
+const EXPANDED_VISIBLE_ROWS: usize = 32;
 
 pub fn tree_row_id(card: usize, path: &str) -> ElementId {
     ElementId::Name(format!("row-{card}-{path}").into())
@@ -735,19 +1046,44 @@ pub fn table_button_id(card: usize, name: &str) -> ElementId {
     ElementId::Name(format!("table-{name}-{card}").into())
 }
 
+pub fn truncated_note_id(card: usize) -> ElementId {
+    card_element_id("truncated-note", card)
+}
+
+fn char_width(cx: &App) -> f32 {
+    code_size(cx).as_f32() * 0.62
+}
+
 fn tree_body(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> AnyElement {
     let expansion = tab.view.expansions.get(&index).cloned().unwrap_or_default();
-    let rows = value_tree::rows(&card.value, &expansion);
+    let revealed = tab.is_revealed(index);
+    let rows = tree_rows(&card.value, &expansion, revealed);
+    let key_chars = rows
+        .iter()
+        .filter_map(|r| r.key.as_ref().map(|k| k.chars().count() + r.depth * 2))
+        .max()
+        .unwrap_or(0)
+        .clamp(6, 28);
+    let key_width = px((key_chars as f32 * char_width(cx)).round() + 12.);
     let base = div()
         .v_flex()
+        .py_1()
         .font_family(mono(cx))
         .text_size(code_size(cx));
     if rows.len() <= TREE_VIRTUAL_ROWS {
         return base
-            .children(rows.into_iter().map(|row| tree_row(tab, index, row, cx)))
+            .children(
+                rows.into_iter()
+                    .map(|row| tree_row(tab, index, row, key_width, cx)),
+            )
             .into_any_element();
     }
-    let height = row_height(cx) * TREE_VISIBLE_ROWS as f32;
+    let visible = if tab.view.expanded == Some(index) {
+        EXPANDED_VISIBLE_ROWS
+    } else {
+        TREE_VISIBLE_ROWS
+    };
+    let height = row_height(cx) * visible as f32;
     let scroll = tab
         .view
         .tree_scrolls
@@ -762,7 +1098,7 @@ fn tree_body(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> Any
             count,
             cx.processor(move |tab, range: std::ops::Range<usize>, _, cx| {
                 range
-                    .map(|i| tree_row(tab, index, rows[i].clone(), cx))
+                    .map(|i| tree_row(tab, index, rows[i].clone(), key_width, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -772,70 +1108,237 @@ fn tree_body(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> Any
     .into_any_element()
 }
 
-fn table_controls(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
-    let count = table.data.count_label(table.view.len());
-    let mode = |name: &str, label: &'static str, tree: bool, cx: &mut Context<Tab>| {
-        Button::new(table_button_id(index, name))
-            .ghost()
-            .xsmall()
-            .label(label)
-            .selected(table.tree == tree)
-            .on_click(cx.listener(move |tab, _, _, cx| {
-                if let Some(table) = tab.view.tables.get_mut(&index) {
-                    table.tree = tree;
-                }
-                cx.notify();
-            }))
-    };
-    let mut bar = div()
-        .h_flex()
-        .gap_1()
-        .items_center()
-        .child(mode("mode-table", "Table", false, cx))
-        .child(mode("mode-tree", "Tree", true, cx));
-    if !table.tree {
-        bar = bar
-            .child(
-                div()
-                    .w(px(200.))
-                    .child(Input::new(&table.filter).xsmall().cleanable(true)),
-            )
-            .child(
-                div()
-                    .id(table_id(index))
-                    .test_support()
-                    .aria_label(count.clone())
-                    .text_xs()
-                    .text_color(muted)
-                    .child(count)
-                    .into_any_element(),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new(table_button_id(index, "copy-row"))
-                    .ghost()
-                    .xsmall()
-                    .label("Copy row as JSON")
-                    .disabled(table.selected.is_none())
-                    .on_click(cx.listener(move |tab, _, _, cx| tab.copy_table_row(index, cx))),
-            )
-            .child(
-                Button::new(table_button_id(index, "copy-csv"))
-                    .ghost()
-                    .xsmall()
-                    .label("Copy CSV")
-                    .on_click(cx.listener(move |tab, _, _, cx| tab.copy_table_csv(index, cx))),
-            );
+/// A value in its colour: strings `fg` with muted quotes, numbers/bools/null tinted.
+fn value_text(text: &str, tone: Tone, tokens: &Palette) -> AnyElement {
+    let color = theme::tone_color(tone, tokens);
+    if tone == Tone::Str
+        && let Some(inner) = text.strip_prefix('"')
+        && let Some(end) = inner.rfind('"')
+    {
+        let (body, rest) = inner.split_at(end);
+        return div()
+            .h_flex()
+            .min_w_0()
+            .overflow_hidden()
+            .child(div().text_color(tokens.muted).child("\""))
+            .child(div().text_color(color).child(body.to_owned()))
+            .child(div().text_color(tokens.muted).child(rest.to_owned()))
+            .into_any_element();
     }
-    bar.into_any_element()
+    div()
+        .text_color(color)
+        .when(tone == Tone::Null, |s| s.italic())
+        .child(text.to_owned())
+        .into_any_element()
 }
 
-fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElement {
-    let theme = cx.theme();
-    let (border, muted) = (theme.border, theme.muted_foreground);
+fn row_actions(
+    card: usize,
+    path: &str,
+    enabled: bool,
+    group: SharedString,
+    cx: &mut Context<Tab>,
+) -> AnyElement {
+    let path = path.to_owned();
+    let alt = if cfg!(target_os = "macos") {
+        "⌥"
+    } else {
+        "Alt"
+    };
+    div()
+        .flex_none()
+        .opacity(0.)
+        .group_hover(group, |s| s.opacity(1.))
+        .child(
+            Button::new(copy_value_id(card, &path))
+                .ghost()
+                .xsmall()
+                .icon(theme::icon(IconName::Copy, theme::ICON))
+                .tooltip(format!("Copy value  {alt} copy path"))
+                .disabled(!enabled)
+                .on_click(cx.listener(move |tab, event: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    tab.copy_value(card, &path, event.modifiers().alt, cx);
+                })),
+        )
+        .into_any_element()
+}
+
+fn tree_row(
+    tab: &Tab,
+    card: usize,
+    row: Row,
+    key_width: Pixels,
+    cx: &mut Context<Tab>,
+) -> AnyElement {
+    let tokens = theme::tokens(cx);
     let row_h = row_height(cx);
-    let char_w = code_size(cx).as_f32() * 0.62;
+    let indent = px(row.depth as f32 * 14. + 4.);
+    if row.more.is_some() {
+        let parent = row.path.trim_end_matches("/more").to_owned();
+        return div()
+            .id(tree_row_id(card, &row.path))
+            .h_flex()
+            .h(row_h)
+            .pl(indent + px(14.))
+            .text_color(tokens.muted)
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .child(row.text.clone())
+            .on_click(cx.listener(move |tab, _, _, cx| tab.show_more(card, &parent, cx)))
+            .test_support()
+            .aria_label(row.text)
+            .into_any_element();
+    }
+    let group: SharedString = format!("tree-row-{card}-{}", row.path).into();
+    let disclosure = match (row.expandable, row.expanded) {
+        (false, _) => None,
+        (true, true) => Some(IconName::ChevronDown),
+        (true, false) => Some(IconName::ChevronRight),
+    };
+    let base = div()
+        .group(group.clone())
+        .h_flex()
+        .h(row_h)
+        .flex_none()
+        .gap_2()
+        .pl(indent)
+        .pr_1()
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .hover(|s| s.bg(tokens.surface_2))
+        .child(
+            div()
+                .w(px(14.))
+                .flex_none()
+                .text_color(tokens.muted)
+                .children(disclosure.map(|icon| theme::icon(icon, px(12.)))),
+        );
+
+    if let Some(names) = &row.masked {
+        let revealed = tab.is_revealed(card);
+        let path = row.path.clone();
+        return base
+            .id(hidden_row_id(card, &row.path))
+            .cursor_pointer()
+            .text_color(tokens.muted)
+            .child(theme::icon(IconName::Lock, theme::ICON))
+            .child(format!("hidden ({})", names.len()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(tokens.subtle)
+                    .child(names.join(", ")),
+            )
+            .child(row_actions(card, &path, revealed, group, cx))
+            .child(
+                Button::new(reveal_id(card, &path))
+                    .ghost()
+                    .xsmall()
+                    .icon(theme::icon(
+                        if revealed {
+                            IconName::EyeOff
+                        } else {
+                            IconName::Eye
+                        },
+                        theme::ICON,
+                    ))
+                    .tooltip(if revealed {
+                        "Hide $hidden attributes"
+                    } else {
+                        "Reveal $hidden attributes"
+                    })
+                    .on_click(cx.listener(move |tab, _, _, cx| {
+                        cx.stop_propagation();
+                        tab.toggle_reveal(card, cx);
+                    })),
+            )
+            .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_reveal(card, cx)))
+            .test_support()
+            .aria_label(row.text)
+            .into_any_element();
+    }
+
+    let highlighted = row.object_id.is_some() && row.object_id == tab.view.highlighted;
+    let mut line = base
+        .id(tree_row_id(card, &row.path))
+        .when(highlighted, |s| s.bg(tokens.sel));
+    if let Some(key) = &row.key {
+        line = line.child(
+            div()
+                .w(key_width - indent.min(key_width))
+                .flex_none()
+                .truncate()
+                .text_color(tokens.muted)
+                .child(key.clone()),
+        );
+    }
+    if let Some(visibility) = row.visibility {
+        line = line.child(div().text_color(tokens.subtle).child(visibility));
+    }
+    if row.expandable || row.ref_id.is_some() {
+        line = line.child(badge(row.badge.to_owned(), &tokens));
+        if let Some(class) = &row.class {
+            line = line.child(div().font_semibold().child(class.clone()));
+        }
+    }
+    let label = row.text.clone();
+    line = match row.ref_id {
+        Some(id) => line.child(
+            div()
+                .id(ElementId::Name(format!("ref-{card}-{}", row.path).into()))
+                .text_color(tokens.muted)
+                .underline()
+                .cursor_pointer()
+                .child(row.text.clone())
+                .on_click(cx.listener(move |tab, _, _, cx| {
+                    cx.stop_propagation();
+                    tab.follow_ref(id, cx);
+                }))
+                .test_support()
+                .aria_label(row.text.clone()),
+        ),
+        None if row.expandable => line.child(div().text_color(tokens.muted).child(row.text)),
+        None => line.child(value_text(&row.text, row.tone, &tokens)),
+    };
+    if let Some(note) = &row.truncated {
+        line = line.child(div().text_color(tokens.warn).child(note.clone()));
+    }
+    line = line
+        .child(div().flex_1())
+        .child(row_actions(card, &row.path, true, group, cx));
+    if row.expandable {
+        let (path, expanded) = (row.path.clone(), row.expanded);
+        line = line
+            .cursor_pointer()
+            .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_row(card, &path, expanded, cx)));
+    }
+    line.test_support().aria_label(label).into_any_element()
+}
+
+/// How many columns past the right edge of a `viewport` wide view scrolled to `offset`.
+pub fn columns_beyond(widths: &[Pixels], viewport: Pixels, offset: Pixels) -> usize {
+    let mut right = px(0.);
+    widths
+        .iter()
+        .filter(|&&w| {
+            right += w;
+            right > viewport + offset + px(1.)
+        })
+        .count()
+}
+
+fn table_body(
+    tab: &Tab,
+    index: usize,
+    table: &TableUi,
+    tokens: &Palette,
+    cx: &mut Context<Tab>,
+) -> AnyElement {
+    let row_h = row_height(cx);
+    let char_w = char_width(cx);
     let widths: Rc<Vec<Pixels>> = Rc::new(
         table
             .widths
@@ -844,33 +1347,43 @@ fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElemen
             .collect(),
     );
     let total: Pixels = widths.iter().fold(px(0.), |sum, w| sum + *w);
+    let id_column = table.data.columns.iter().position(|c| c == "id");
 
     let mut header = div()
         .h_flex()
         .h(row_h)
         .border_b_1()
-        .border_color(border)
-        .text_color(muted);
+        .border_color(tokens.border)
+        .bg(tokens.bg)
+        .text_color(tokens.muted);
     for (column, name) in table.data.columns.iter().enumerate() {
-        let arrow = match table.sort {
-            Some(sort) if sort.column == column && sort.ascending => " ▲",
-            Some(sort) if sort.column == column => " ▼",
-            _ => "",
-        };
+        let sort = table.sort.filter(|s| s.column == column);
         header = header.child(
             div()
                 .id(table_column_id(index, column))
+                .h_flex()
+                .gap_1()
                 .w(widths[column])
                 .flex_none()
                 .px_2()
-                .truncate()
-                .font_semibold()
+                .overflow_hidden()
                 .cursor_pointer()
                 .when(table.column == Some(column), |s| {
-                    s.bg(theme.accent).text_color(theme.foreground)
+                    s.bg(tokens.surface_3).text_color(tokens.fg)
                 })
-                .hover(|s| s.text_color(theme.foreground))
-                .child(format!("{name}{arrow}"))
+                .when(sort.is_some(), |s| s.text_color(tokens.fg))
+                .hover(|s| s.text_color(tokens.fg))
+                .child(div().truncate().child(name.clone()))
+                .children(sort.map(|sort| {
+                    theme::icon(
+                        if sort.ascending {
+                            IconName::ArrowUp
+                        } else {
+                            IconName::ArrowDown
+                        },
+                        px(12.),
+                    )
+                }))
                 .on_click(cx.listener(move |tab, _, _, cx| tab.sort_table(index, column, cx)))
                 .test_support()
                 .aria_label(name.clone()),
@@ -879,7 +1392,14 @@ fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElemen
 
     let rows = table.view.clone();
     let count = rows.len();
-    let height = row_h * count.clamp(1, TABLE_VISIBLE_ROWS) as f32;
+    let visible = if tab.view.expanded == Some(index) {
+        EXPANDED_VISIBLE_ROWS
+    } else {
+        TABLE_VISIBLE_ROWS
+    };
+    let height = row_h * count.clamp(1, visible) as f32;
+    let filter: SharedString = table.filter.read(cx).value();
+    let list_widths = widths.clone();
     let list = uniform_list(
         ElementId::Name(format!("table-rows-{index}").into()),
         count,
@@ -887,32 +1407,57 @@ fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElemen
             let Some(table) = tab.view.tables.get(&index) else {
                 return Vec::new();
             };
-            let theme = cx.theme();
-            let hover = theme.secondary_hover;
-            let accent = if tab.results_focus.contains_focused(window, cx) {
-                theme::tokens(cx).sel
+            let tokens = theme::tokens(cx);
+            let focused = tab.results_focus.contains_focused(window, cx);
+            let selected_bg = if focused {
+                tokens.sel
             } else {
-                theme.accent
+                tokens.surface_3
             };
             range
                 .map(|position| {
                     let row = rows[position];
                     let texts = table.data.row_texts(row);
+                    let nodes = &table.data.rows[row];
+                    let selected = table.selected == Some(row);
                     div()
                         .id(table_row_id(index, position))
+                        .relative()
                         .h_flex()
                         .h(row_h)
                         .cursor_pointer()
-                        .when(table.selected == Some(row), |s| s.bg(accent))
-                        .hover(move |s| s.bg(hover))
-                        .children(texts.iter().zip(widths.iter()).map(|(text, width)| {
-                            div()
-                                .w(*width)
-                                .flex_none()
-                                .px_2()
-                                .truncate()
-                                .child(text.clone())
-                        }))
+                        .border_b_1()
+                        .border_color(tokens.border)
+                        .when(selected, |s| s.bg(selected_bg))
+                        .when(!selected, |s| s.hover(|s| s.bg(tokens.surface_2)))
+                        .when(selected && focused, |s| {
+                            s.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(px(2.))
+                                    .bg(tokens.accent_line),
+                            )
+                        })
+                        .children(texts.iter().zip(list_widths.iter()).enumerate().map(
+                            |(column, (text, width))| {
+                                let color = if Some(column) == id_column {
+                                    tokens.muted
+                                } else {
+                                    theme::value_color(&nodes[column], &tokens)
+                                };
+                                div()
+                                    .w(*width)
+                                    .flex_none()
+                                    .px_2()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_color(color)
+                                    .child(highlighted(text, &filter, &tokens))
+                            },
+                        ))
                         .on_click(cx.listener(move |tab, _, _, cx| {
                             if let Some(table) = tab.view.tables.get_mut(&index) {
                                 table.selected = Some(row);
@@ -936,114 +1481,115 @@ fn table_body(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElemen
         .font_family(mono(cx))
         .text_size(code_size(cx))
         .child(header)
-        .child(list);
-    let content = if count == 0 {
-        content.child(
-            div()
-                .p_2()
-                .text_sm()
-                .text_color(muted)
-                .child("No rows match the filter."),
-        )
+        .child(list)
+        .when(count == 0, |s| {
+            s.child(
+                div()
+                    .p_2()
+                    .text_color(tokens.muted)
+                    .child("No rows match the filter."),
+            )
+        });
+
+    let viewport = table.h_scroll.bounds().size.width;
+    let offset = -table.h_scroll.offset().x;
+    let beyond = if viewport > px(0.) {
+        columns_beyond(&widths, viewport, offset)
     } else {
-        content
+        0
     };
-    div()
-        .id(ElementId::Name(format!("table-scroll-{index}").into()))
-        .w_full()
-        .overflow_x_scroll()
-        .child(content)
-        .into_any_element()
+    let mut body = div().v_flex().relative();
+    if let Some(note) = table.data.truncation_note() {
+        body = body.child(
+            div()
+                .id(truncated_note_id(index))
+                .test_support()
+                .aria_label(format!("{note} Raise the limit in Settings"))
+                .h_flex()
+                .gap_2()
+                .px_3()
+                .h(theme::PANE_HEADER)
+                .border_b_1()
+                .border_color(tokens.border)
+                .text_size(theme::META_TEXT)
+                .text_color(tokens.muted)
+                .child(theme::icon(IconName::Info, theme::ICON))
+                .child(note)
+                .child(
+                    div()
+                        .id(card_element_id("raise-limit", index))
+                        .underline()
+                        .cursor_pointer()
+                        .child("Raise the limit in Settings")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::app::ShowSettings), cx)
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+    body.child(
+        div()
+            .id(ElementId::Name(format!("table-scroll-{index}").into()))
+            .track_scroll(&table.h_scroll)
+            .w_full()
+            .overflow_x_scroll()
+            .child(content),
+    )
+    .when(beyond > 0, |s| {
+        let step = widths
+            .iter()
+            .copied()
+            .fold(px(0.), Pixels::max)
+            .max(px(80.));
+        let handle = table.h_scroll.clone();
+        s.child(
+            div()
+                .id(card_element_id("more-columns", index))
+                .absolute()
+                .top_0()
+                .right_0()
+                .h(row_h)
+                .h_flex()
+                .gap_1()
+                .px_2()
+                .bg(tokens.surface_2)
+                .border_l_1()
+                .border_color(tokens.border)
+                .text_size(theme::META_TEXT)
+                .text_color(tokens.muted)
+                .cursor_pointer()
+                .child(if beyond == 1 {
+                    "+1 column".to_owned()
+                } else {
+                    format!("+{beyond} columns")
+                })
+                .child(theme::icon(IconName::ChevronRight, px(12.)))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let offset = handle.offset();
+                    let max = handle.max_offset().x;
+                    handle.set_offset(point((offset.x - step).max(-max), offset.y));
+                    cx.notify();
+                })),
+        )
+    })
+    .into_any_element()
 }
 
-fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> AnyElement {
-    let theme = cx.theme();
-    let (muted, accent, link, warning) = (
-        theme.muted_foreground,
-        theme.accent,
-        theme.link,
-        theme.warning,
-    );
-    let row_h = row_height(cx);
-    if row.more.is_some() {
-        let parent = row.path.trim_end_matches("/more").to_owned();
-        return div()
-            .id(tree_row_id(card, &row.path))
-            .h_flex()
-            .h(row_h)
-            .pl(px(row.depth as f32 * 14. + 10.))
-            .text_color(link)
-            .cursor_pointer()
-            .hover(|s| s.underline())
-            .child(row.text.clone())
-            .on_click(cx.listener(move |tab, _, _, cx| tab.show_more(card, &parent, cx)))
-            .test_support()
-            .aria_label(row.text)
-            .into_any_element();
+/// `text` with filter matches in bold on `surface-3`.
+fn highlighted(text: &str, filter: &str, tokens: &Palette) -> AnyElement {
+    let ranges = crate::table::match_ranges(text, filter);
+    if ranges.is_empty() {
+        return text.to_owned().into_any_element();
     }
-    let highlighted = row.object_id.is_some() && row.object_id == tab.view.highlighted;
-    let disclosure = match (row.expandable, row.expanded) {
-        (false, _) => " ",
-        (true, true) => "▾",
-        (true, false) => "▸",
+    let style = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        background_color: Some(tokens.surface_3),
+        ..HighlightStyle::default()
     };
-    let mut line = div()
-        .id(tree_row_id(card, &row.path))
-        .h_flex()
-        .h(row_h)
-        .flex_none()
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .gap_1()
-        .pl(px(row.depth as f32 * 14.))
-        .rounded_sm()
-        .child(div().w(px(10.)).text_color(muted).child(disclosure));
-    if highlighted {
-        line = line.bg(accent);
-    }
-    if let Some(key) = &row.key {
-        line = line.child(div().text_color(muted).child(format!("{key}:")));
-    }
-    if let Some(visibility) = row.visibility {
-        line = line.child(div().text_xs().text_color(muted).child(visibility));
-    }
-    line = line.child(
-        div()
-            .px_1()
-            .rounded_sm()
-            .text_xs()
-            .bg(theme.secondary)
-            .text_color(theme.secondary_foreground)
-            .child(row.badge),
-    );
-    if let Some(class) = &row.class {
-        line = line.child(div().font_semibold().child(class.clone()));
-    }
-    let text = div().child(row.text.clone());
-    line = match row.ref_id {
-        Some(id) => line.child(
-            text.id(ElementId::Name(format!("ref-{card}-{}", row.path).into()))
-                .text_color(link)
-                .cursor_pointer()
-                .on_click(cx.listener(move |tab, _, _, cx| {
-                    cx.stop_propagation();
-                    tab.follow_ref(id, cx);
-                }))
-                .test_support()
-                .aria_label(row.text.clone()),
-        ),
-        None => line.child(text),
-    };
-    if let Some(note) = &row.truncated {
-        line = line.child(div().text_xs().text_color(warning).child(note.clone()));
-    }
-    if row.expandable {
-        let (path, expanded) = (row.path.clone(), row.expanded);
-        line = line
-            .cursor_pointer()
-            .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_row(card, &path, expanded, cx)));
-    }
-    line.into_any_element()
+    StyledText::new(text.to_owned())
+        .with_highlights(ranges.into_iter().map(|r| (r, style)))
+        .into_any_element()
 }
 
 fn queries_section(tab: &Tab, cx: &App) -> Div {

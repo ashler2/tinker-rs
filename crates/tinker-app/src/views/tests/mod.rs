@@ -3,6 +3,7 @@
 mod chrome;
 mod editor;
 mod first_run;
+mod hidden;
 mod layout;
 mod output;
 mod results;

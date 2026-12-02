@@ -11,6 +11,8 @@ pub struct TableData {
     pub rows: Vec<Vec<Node>>,
     /// Rows in the PHP value; more than `rows.len()` when the runner cut the list short.
     pub total: usize,
+    /// `$hidden` model attributes left out of `columns`.
+    pub hidden: Vec<String>,
     /// Short display text per cell, lowercased copy for filtering alongside.
     texts: Vec<Vec<String>>,
     search: Vec<String>,
@@ -48,7 +50,8 @@ impl TableData {
             Node::Array(items) | Node::Collection { items, .. } => items,
             _ => return None,
         };
-        let columns = items.table.as_ref()?.columns.clone();
+        let table = items.table.as_ref()?;
+        let columns = table.columns.clone();
         let rows: Vec<Vec<Node>> = items
             .items
             .iter()
@@ -75,6 +78,7 @@ impl TableData {
             .collect();
         Some(Self {
             columns,
+            hidden: table.hidden.clone(),
             total: items.count.max(rows.len()),
             rows,
             texts,
@@ -110,16 +114,26 @@ impl TableData {
         rows
     }
 
-    /// Row count for the table header, given how many rows pass the filter.
+    /// Row count for the table header: `5,000 rows`, or `42 of 5,000` while filtered.
     pub fn count_label(&self, shown: usize) -> String {
         let loaded = self.rows.len();
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
-        match (shown == loaded, loaded == self.total) {
-            (true, true) => format!("{loaded} row{}", plural(loaded)),
-            (false, true) => format!("{shown} of {loaded} rows"),
-            (true, false) => format!("showing {loaded} of {} rows", self.total),
-            (false, false) => format!("{shown} of {loaded} loaded ({} total)", self.total),
+        if shown == loaded {
+            let plural = if loaded == 1 { "" } else { "s" };
+            format!("{} row{plural}", thousands(loaded))
+        } else {
+            format!("{} of {}", thousands(shown), thousands(loaded))
         }
+    }
+
+    /// `Returned 12,000 rows, showing the first 5,000.` when the runner cut the list short.
+    pub fn truncation_note(&self) -> Option<String> {
+        (self.total > self.rows.len()).then(|| {
+            format!(
+                "Returned {} rows, showing the first {}.",
+                thousands(self.total),
+                thousands(self.rows.len())
+            )
+        })
     }
 
     /// Display width of each column in characters (header and the first rows), clamped.
@@ -159,6 +173,49 @@ impl TableData {
             .collect();
         serde_json::to_string_pretty(&Value::Object(object)).unwrap_or_default()
     }
+}
+
+/// What "copy value" puts on the clipboard: strings as they are, other scalars as PHP prints
+/// them, containers as pretty JSON.
+pub fn copy_text(node: &Node) -> String {
+    match node {
+        Node::String { v, .. } => v.clone(),
+        Node::Null | Node::Bool { .. } | Node::Int { .. } | Node::Float { .. } => {
+            crate::plain::value(node)
+        }
+        Node::DateTime { v, .. } => v.clone(),
+        Node::Enum { .. } | Node::Closure { .. } | Node::Resource { .. } | Node::Ref { .. } => {
+            crate::plain::value(node)
+        }
+        _ => serde_json::to_string_pretty(&json(node)).unwrap_or_default(),
+    }
+}
+
+/// `12000` as `12,000`.
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Byte ranges of `filter` in `text`, ignoring case (none when lowercasing changes lengths).
+pub fn match_ranges(text: &str, filter: &str) -> Vec<std::ops::Range<usize>> {
+    let filter = filter.trim().to_lowercase();
+    let lower = text.to_lowercase();
+    if filter.is_empty() || lower.len() != text.len() {
+        return Vec::new();
+    }
+    lower
+        .match_indices(&filter)
+        .map(|(start, m)| start..start + m.len())
+        .filter(|range| text.is_char_boundary(range.start) && text.is_char_boundary(range.end))
+        .collect()
 }
 
 fn item_fields(items: &[Item]) -> Vec<(String, &Node)> {
@@ -398,10 +455,16 @@ mod tests {
     fn count_label_marks_filtered_and_truncated_tables() {
         let mut table = people();
         assert_eq!(table.count_label(3), "3 rows");
-        assert_eq!(table.count_label(1), "1 of 3 rows");
+        assert_eq!(table.count_label(1), "1 of 3");
+        assert_eq!(table.truncation_note(), None);
         table.total = 12_000;
-        assert_eq!(table.count_label(3), "showing 3 of 12000 rows");
-        assert_eq!(table.count_label(2), "2 of 3 loaded (12000 total)");
+        assert_eq!(
+            table.truncation_note().unwrap(),
+            "Returned 12,000 rows, showing the first 3."
+        );
+        assert_eq!(thousands(5000), "5,000");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_234_567), "1,234,567");
 
         let Node::Array(mut items) = list(vec![assoc(vec![("id", Node::Null)])], Some(&["id"]))
         else {
@@ -475,6 +538,45 @@ mod tests {
         assert_eq!(table.view(None, "10"), [0, 2]);
         assert_eq!(table.view(None, " "), [0, 1, 2]);
         assert!(table.view(None, "nobody").is_empty());
+    }
+
+    #[test]
+    fn filter_matches_are_found_case_insensitively() {
+        assert_eq!(match_ranges("ava.price@acme.test", "@ACME"), [9..14]);
+        assert!(match_ranges("x", "").is_empty());
+        assert_eq!(match_ranges("aXa", "a"), [0..1, 2..3]);
+    }
+
+    #[test]
+    fn hidden_columns_stay_out_until_revealed() {
+        let model = Node::Model {
+            class: "User".into(),
+            id: 1,
+            exists: true,
+            attributes: vec![Item {
+                k: Key::Str("id".into()),
+                v: Node::Int { v: 1 },
+            }],
+            relations: vec![],
+            hidden: vec![Item {
+                k: Key::Str("password".into()),
+                v: s("hash"),
+            }],
+            truncated: false,
+        };
+        let Node::Array(mut items) = list(vec![model], Some(&["id"])) else {
+            unreachable!()
+        };
+        items.table.as_mut().unwrap().hidden = vec!["password".into()];
+        let node = Node::Array(items);
+        let masked = TableData::from_node(&node).unwrap();
+        assert_eq!(masked.hidden, ["password"]);
+        assert_eq!(masked.row_json(0), "{\n  \"id\": 1\n}");
+        assert!(!masked.csv(&[0]).contains("hash"));
+
+        let shown = TableData::from_node(&node.revealed()).unwrap();
+        assert_eq!(shown.columns, ["id", "password"]);
+        assert!(shown.row_json(0).contains("hash"));
     }
 
     #[test]

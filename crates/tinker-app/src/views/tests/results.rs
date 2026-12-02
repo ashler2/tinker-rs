@@ -37,13 +37,13 @@ fn a_list_of_arrays_shows_a_sortable_filterable_table(cx: &mut TestAppContext) {
         window.focus(&focus, cx);
         window.input("A,", cx);
     });
-    assert_eq!(h.label(cx, table_id(0)), "1 of 3 rows");
+    assert_eq!(h.label(cx, table_id(0)), "1 of 3");
     assert_eq!(h.label(cx, table_row_id(0, 0)), "1 | a,x");
 
     h.click(cx, table_button_id(0, "mode-tree"));
     assert!(!h.present(cx, table_id(0)));
     h.click(cx, table_button_id(0, "mode-table"));
-    assert_eq!(h.label(cx, table_id(0)), "1 of 3 rows");
+    assert_eq!(h.label(cx, table_id(0)), "1 of 3");
 }
 
 #[gpui_kit::test]
@@ -110,7 +110,7 @@ fn long_arrays_page_with_show_more(cx: &mut TestAppContext) {
     );
     h.click(cx, tree_row_id(0, "0/more"));
     let rows = tab.read_with(cx, |tab, _| {
-        crate::value_tree::rows(&tab.run.cards[0].value, &tab.view.expansions[&0]).len()
+        crate::value_tree::rows(&tab.run.cards[0].value, &tab.view.expansions[&0], false).len()
     });
     assert_eq!(rows, 1 + 200 + 1);
     h.with_window(cx, |window, cx| {
@@ -134,7 +134,7 @@ fn a_ref_link_highlights_and_opens_its_target(cx: &mut TestAppContext) {
     let target_open = |cx: &mut TestAppContext| {
         tab.read_with(cx, |tab, _| {
             let expansion = tab.view.expansions.get(&0).cloned().unwrap_or_default();
-            crate::value_tree::rows(&tab.run.cards[0].value, &expansion)
+            crate::value_tree::rows(&tab.run.cards[0].value, &expansion, false)
                 .iter()
                 .any(|r| r.path == "0/0/0/0")
         })
@@ -214,7 +214,7 @@ fn slash_filters_and_escape_clears(cx: &mut TestAppContext) {
     h.press(cx, "/");
     assert!(results_focused(&h, cx));
     h.with_window(cx, |window, cx| window.input("2", cx));
-    assert_eq!(h.label(cx, table_id(1)), "1 of 3 rows");
+    assert_eq!(h.label(cx, table_id(1)), "1 of 3");
 
     h.press(cx, "escape");
     assert_eq!(h.label(cx, table_id(1)), "3 rows");

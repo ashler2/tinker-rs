@@ -501,6 +501,40 @@ impl Node {
         node
     }
 
+    /// A copy with each model's `$hidden` attributes moved into `attributes` and table hidden
+    /// columns appended to `columns`, for showing or copying a value the user revealed.
+    pub fn revealed(&self) -> Node {
+        let mut node = self.clone();
+        node.reveal();
+        node
+    }
+
+    fn reveal(&mut self) {
+        let reveal_items = |items: &mut [Item]| items.iter_mut().for_each(|i| i.v.reveal());
+        match self {
+            Node::Array(items) | Node::Collection { items, .. } => {
+                reveal_items(&mut items.items);
+                if let Some(table) = &mut items.table {
+                    let hidden = std::mem::take(&mut table.hidden);
+                    table.columns.extend(hidden);
+                }
+            }
+            Node::Model {
+                attributes,
+                relations,
+                hidden,
+                ..
+            } => {
+                attributes.append(hidden);
+                reveal_items(attributes);
+                reveal_items(relations);
+            }
+            Node::Object { props, .. } => props.iter_mut().for_each(|p| p.v.reveal()),
+            Node::Enum { value: Some(v), .. } => v.reveal(),
+            _ => {}
+        }
+    }
+
     fn strip_hidden(&mut self) {
         let strip_items = |items: &mut [Item]| items.iter_mut().for_each(|i| i.v.strip_hidden());
         match self {
@@ -631,6 +665,18 @@ mod tests {
                 hidden: vec!["password".into()],
             }),
         });
+        let revealed = list.revealed();
+        assert_eq!(
+            revealed.items().unwrap().table.as_ref().unwrap().columns,
+            ["password"]
+        );
+        assert_eq!(
+            revealed.get("0").unwrap().get("password"),
+            list.get("0").and_then(|m| match m {
+                Node::Model { hidden, .. } => hidden.first().map(|i| &i.v),
+                _ => None,
+            })
+        );
         let json = serde_json::to_string(&list.without_hidden()).unwrap();
         assert!(
             !json.contains("s3cret") && !json.contains("password"),
