@@ -301,13 +301,15 @@ impl RunHandle {
 }
 
 /// State of a session's warm worker.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum WarmState {
     Idle,
     Booting,
     Ready {
         pid: u32,
         spawn_to_ready: Duration,
+        /// What the worker reported on boot, before any code runs.
+        ready: Box<Ready>,
     },
     /// The last pre-warm failed (the next run retries and reports the error).
     Failed(String),
@@ -747,6 +749,7 @@ impl Slot {
             Slot::Ready(booted) => WarmState::Ready {
                 pid: booted.ready.pid,
                 spawn_to_ready: booted.spawn_to_ready,
+                ready: Box::new(booted.ready.clone()),
             },
             Slot::Failed(error) => WarmState::Failed(error.to_string()),
         }
