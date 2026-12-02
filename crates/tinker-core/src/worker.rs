@@ -8,11 +8,14 @@ use crate::php::{LOADER, runner_script};
 use crate::protocol::{self, Config, Done, ErrorEvent, Event, Line, Ready, Request};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+/// Exit code of the loader when stdin ends before the runner frame (see `php/loader.txt`).
+pub const NO_RUNNER_EXIT: i32 = 70;
 
 #[derive(Debug)]
 pub enum WorkerError {
@@ -20,6 +23,8 @@ pub enum WorkerError {
     Timeout,
     /// PHP reported an error while booting the project.
     Boot(Box<ErrorEvent>),
+    /// The loader got end-of-input on stdin before the runner frame (exit code [`NO_RUNNER_EXIT`]).
+    NoRunner,
     /// PHP exited before sending the expected event.
     Exited {
         /// Exit status as text (`exit status: 0`, a crash code, or `unknown status`).
@@ -34,6 +39,10 @@ impl std::fmt::Display for WorkerError {
         match self {
             Self::Io(e) => write!(f, "could not start PHP: {e}"),
             Self::Timeout => write!(f, "timed out waiting for PHP"),
+            Self::NoRunner => write!(
+                f,
+                "PHP got no runner on stdin (exit {NO_RUNNER_EXIT}): the input pipe closed early"
+            ),
             Self::Boot(e) => write!(
                 f,
                 "boot failed: {}: {}",
@@ -286,8 +295,15 @@ impl Worker {
                 },
                 Ok(Some(line)) => out.push(line),
                 Ok(None) => {
+                    let status = self.exit_status();
+                    if out.events.is_empty()
+                        && out.raw.is_empty()
+                        && status.and_then(|s| s.code()) == Some(NO_RUNNER_EXIT)
+                    {
+                        break Err(WorkerError::NoRunner);
+                    }
                     break Err(WorkerError::Exited {
-                        status: self.exit_status(),
+                        status: describe(status),
                         stderr: self.stderr_now(),
                         raw: out
                             .raw
@@ -419,18 +435,17 @@ impl Worker {
 
     /// Reaps the process and describes how it ended (exit status and stderr).
     pub(crate) fn exit_report(&mut self) -> String {
-        let status = self.exit_status();
+        let status = describe(self.exit_status());
         format!("{status}; stderr: {}", self.stderr_now().trim())
     }
 
-    /// Reaps the process (so stderr is complete) and returns its exit status as text.
-    fn exit_status(&mut self) -> String {
+    /// Reaps the process (so stderr is complete) and returns its exit status.
+    fn exit_status(&mut self) -> Option<ExitStatus> {
         self.reap();
         self.child
             .lock()
             .ok()
             .and_then(|mut child| child.try_wait().ok().flatten())
-            .map_or_else(|| "unknown status".to_owned(), |s| s.to_string())
     }
 
     fn stderr_now(&self) -> String {
@@ -447,6 +462,10 @@ impl Drop for Worker {
             let _ = child.wait();
         }
     }
+}
+
+fn describe(status: Option<ExitStatus>) -> String {
+    status.map_or_else(|| "unknown status".to_owned(), |s| s.to_string())
 }
 
 fn encode(request: &Request) -> Vec<u8> {

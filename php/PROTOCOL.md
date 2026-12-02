@@ -5,8 +5,10 @@ Contract between core (`crates/tinker-core/src/protocol.rs`) and the PHP runner 
 ## Starting PHP
 
 ```
-<php> -r 'eval(stream_get_contents(STDIN,(int)fgets(STDIN)));'
+<php> -r 'eval(stream_get_contents(STDIN,(int)(fgets(STDIN)?:exit(70))));'
 ```
+
+If stdin ends before the runner frame arrives, the loader exits with code 70 (core reports "no runner on stdin") instead of exiting 0 silently.
 
 The loader (`loader.txt`) has no quotes, spaces, `$` or backslashes:
 

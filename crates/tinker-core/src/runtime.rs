@@ -1016,6 +1016,7 @@ fn boot_failure(
                 stderr,
             )
         }
+        WorkerError::NoRunner => (Outcome::Failed(error.to_string()), String::new()),
         WorkerError::Timeout => (
             Outcome::Failed("timed out booting PHP".into()),
             String::new(),

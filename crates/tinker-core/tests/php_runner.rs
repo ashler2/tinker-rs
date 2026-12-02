@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tinker_core::protocol::{Config, DoneStatus, Event, Key, Limits, Node, Phase, Visibility};
-use tinker_core::worker::{RunOutput, Worker, WorkerError, run_once};
+use tinker_core::worker::{NO_RUNNER_EXIT, RunOutput, Worker, WorkerError, run_once};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -915,4 +915,34 @@ fn silent_exit_while_booting_reports_status_and_all_stderr() {
         assert_eq!(stderr.len(), 65536, "iteration {i}");
         assert_eq!(raw, "partial");
     }
+}
+
+#[test]
+fn loader_exits_70_when_stdin_closes_before_the_runner() {
+    let Some(php) = php() else {
+        return;
+    };
+    let output = std::process::Command::new(&php)
+        .args(["-r", tinker_core::php::LOADER])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(NO_RUNNER_EXIT));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn no_runner_exit_while_booting_is_a_clear_error() {
+    let Some(php) = php() else {
+        return;
+    };
+    let mut command = std::process::Command::new(&php);
+    command.args(["-r", &format!("exit({NO_RUNNER_EXIT});")]);
+    let result = Worker::spawn(command, &Config::default())
+        .unwrap()
+        .wait_ready(TIMEOUT);
+    let Err(error @ WorkerError::NoRunner) = result else {
+        panic!("expected no runner, got {result:?}");
+    };
+    assert!(error.to_string().contains("no runner on stdin"), "{error}");
 }
