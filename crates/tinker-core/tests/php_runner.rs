@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tinker_core::local::{LocalWorker, RunOutput, WorkerError, run_once};
 use tinker_core::protocol::{Config, DoneStatus, Event, Key, Limits, Node, Phase, Visibility};
+use tinker_core::worker::{RunOutput, Worker, WorkerError, run_once};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -410,7 +410,10 @@ fn missing_project_dir_is_a_boot_error() {
     };
     assert_eq!(error.phase, Phase::Boot);
     assert!(
-        error.exception.message.contains("Project directory not found"),
+        error
+            .exception
+            .message
+            .contains("Project directory not found"),
         "{}",
         error.exception.message
     );
@@ -421,7 +424,7 @@ fn closing_stdin_before_run_exits_quietly() {
     let Some(php) = php() else {
         return;
     };
-    let mut worker = LocalWorker::spawn(&php, &Config::default()).unwrap();
+    let mut worker = Worker::spawn_local(&php, &Config::default()).unwrap();
     let ready = worker.wait_ready(TIMEOUT).unwrap();
     assert_eq!(ready.driver, "bare");
     assert!(ready.framework.is_none());

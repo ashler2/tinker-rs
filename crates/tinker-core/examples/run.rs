@@ -2,8 +2,8 @@
 
 use std::path::Path;
 use std::time::Duration;
-use tinker_core::local::run_once;
 use tinker_core::protocol::Config;
+use tinker_core::worker::run_once;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
