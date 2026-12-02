@@ -1,0 +1,1584 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tinker-rs iteration 2</title>
+<style>
+:root{
+  --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+  --page:#08080a; --bg:#0f1012; --surface:#15161a; --surface-2:#1a1b20; --surface-3:#25262c; --hover:#1d1e23;
+  --border:#26272e; --border-strong:#3a3b45; --row-line:#1b1c21;
+  --fg:#e7e7ea; --muted:#a0a0aa; --subtle:#888892;
+  --accent:#6d5ce8; --accent-fg:#ffffff; --accent-line:#9d8fff; --sel:rgba(109,92,232,.24);
+  --line-hl:#17181c; --popover:#1b1c21; --scrim:rgba(0,0,0,.55); --shadow:0 16px 40px rgba(0,0,0,.55);
+  --ok:#3fb950; --warn:#d29922; --warn-bg:rgba(210,153,34,.13); --danger:#f85149; --danger-fill:#c93c37; --danger-bg:rgba(248,81,73,.12);
+  --staging:#2bb3a3; --staging-bg:rgba(43,179,163,.15); --prod:#f85149; --prod-bg:rgba(248,81,73,.16);
+  --v-num:#79c0ff; --v-bool:#e59bd7; --v-null:#a0a0aa;
+  --syn-kw:#e59bd7; --syn-cls:#e8c07a; --syn-str:#9ad48a; --syn-num:#79c0ff;
+}
+:root[data-theme="light"]{
+  --page:#e4e4ea; --bg:#ffffff; --surface:#f6f6f8; --surface-2:#f1f1f4; --surface-3:#e6e6eb; --hover:#f2f2f6;
+  --border:#dfdfe5; --border-strong:#c4c4cc; --row-line:#efeff3;
+  --fg:#1b1b1f; --muted:#5c5c66; --subtle:#6c6c76;
+  --accent:#5b4bdb; --accent-fg:#ffffff; --accent-line:#5b4bdb; --sel:rgba(91,75,219,.14);
+  --line-hl:#f5f5fa; --popover:#ffffff; --scrim:rgba(20,20,30,.32); --shadow:0 16px 40px rgba(0,0,0,.18);
+  --ok:#1a7f37; --warn:#9a6700; --warn-bg:rgba(154,103,0,.10); --danger:#cf222e; --danger-fill:#cf222e; --danger-bg:rgba(207,34,46,.08);
+  --staging:#0f7b70; --staging-bg:rgba(15,123,112,.12); --prod:#cf222e; --prod-bg:rgba(207,34,46,.10);
+  --v-num:#0b5cad; --v-bool:#a3307e; --v-null:#5c5c66;
+  --syn-kw:#a3307e; --syn-cls:#8a5a00; --syn-str:#1a7f37; --syn-num:#0b5cad;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 var(--ui);background:var(--page);color:var(--fg);padding:24px;-webkit-font-smoothing:antialiased}
+.page-h{display:flex;align-items:center;gap:16px;margin:0 0 24px;max-width:1512px}
+.page-h h1{font-size:18px;font-weight:600}
+.page-h p{color:var(--muted)}
+#theme{margin-left:auto;height:28px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 12px var(--ui);display:flex;gap:8px;align-items:center;cursor:pointer}
+.frame{display:flex;gap:32px;align-items:flex-start;margin-bottom:48px}
+.cap{width:280px;flex:none;padding-top:4px}
+.cap .lbl{display:inline-grid;place-items:center;min-width:28px;height:24px;padding:0 8px;border-radius:6px;background:var(--surface-3);font-weight:600;margin-bottom:8px}
+.cap h2{font-size:15px;font-weight:600;margin-bottom:8px}
+.cap ul{padding-left:16px;color:var(--muted);font-size:12px}
+.cap li{margin-bottom:4px}
+.cap b{color:var(--fg);font-weight:500}
+.cap .ans{margin-top:12px;font-size:12px;color:var(--subtle)}
+.wins{display:flex;flex-direction:column;gap:24px}
+.wt{margin-top:12px;font-size:12px;color:var(--muted)}
+.wt div{margin-top:4px;height:28px;display:flex;align-items:center;padding:0 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--fg);font-size:13px;gap:8px}
+
+/* icons: 14 px default, 16 px in the header */
+.ic{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.i16{width:16px;height:16px}.ic.i24{width:24px;height:24px;stroke-width:1.75}
+
+/* window */
+.win{width:1200px;height:790px;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border-strong);border-radius:10px;overflow:hidden;position:relative;box-shadow:var(--shadow);flex:none}
+.win.narrow{width:520px;height:760px}
+.win.short{height:440px}
+.win.strip{height:auto}
+.hdr{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding-right:8px;background:var(--surface);border-bottom:1px solid var(--border)}
+.lights{width:78px;flex:none;display:flex;gap:8px;padding-left:16px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.appicon{width:40px;flex:none;display:grid;place-items:center;color:var(--muted)}
+.tabs{display:flex;gap:4px;align-items:center;min-width:0}
+.tab{flex:none;height:28px;display:flex;align-items:center;gap:8px;padding:0 4px 0 8px;border-radius:6px;color:var(--muted);white-space:nowrap}
+.hdr.narrow .tab:not(.a):not(.env-prod){flex:0 1 auto;min-width:40px}
+.tab>span:first-of-type{overflow:hidden;text-overflow:ellipsis}
+.tab .sub{color:var(--muted);font-weight:400}
+.tab.a{background:var(--surface-3);color:var(--fg);font-weight:500}
+.tab .slot{width:16px;height:16px;display:grid;place-items:center;color:var(--muted)}
+.tab .dirty{width:8px;height:8px;border-radius:50%;background:var(--fg)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
+.env-staging .dot,.dot.staging{background:var(--staging)}
+.pill{font:600 12px/20px var(--ui);padding:0 8px;border-radius:4px;color:var(--prod);background:var(--prod-bg)}
+.spacer{flex:1}
+.ctx{height:28px;display:flex;align-items:center;border-radius:6px;white-space:nowrap}
+.ctx .cs{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:6px;color:var(--fg)}
+.ctx .cs .ic{color:var(--muted)}
+.ctx .cs.ro{color:var(--muted)}
+.ctx .cs.open{background:var(--surface-3)}
+.ctx i.sep{width:1px;height:14px;background:var(--border-strong)}
+.fchip{height:24px;font-size:12px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:6px;background:var(--surface-2);white-space:nowrap}
+.fchip b{font-weight:600}
+.fchip .ic{color:var(--muted)}
+.ibtn{width:28px;height:28px;display:grid;place-items:center;border-radius:6px;color:var(--muted);flex:none;position:relative}
+.ibtn.sm{width:24px;height:24px}
+.ibtn.on{background:var(--surface-3);color:var(--fg)}
+.ibtn.dis{opacity:.4}
+.vsep{width:1px;height:16px;background:var(--border);flex:none}
+.worker{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);white-space:nowrap}
+.worker.bad{color:var(--danger)}
+.capbtns{display:flex;align-self:stretch;margin-right:-8px}
+.capbtns span{width:46px;display:grid;place-items:center;color:var(--fg)}
+.capbtns span:last-child:hover{background:#c42b1c}
+.capbtns svg{width:10px;height:10px;stroke:currentColor;stroke-width:1;fill:none}
+
+.body{flex:1;display:flex;min-height:0;position:relative}
+.body.prod::before,.body.staging::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;z-index:6}
+.body.prod::before{background:var(--prod)}
+.body.staging::before{background:var(--staging)}
+.pane{display:flex;flex-direction:column;min-width:0;position:relative}
+.pane.focus::after{content:"";position:absolute;inset:0;border:2px solid var(--accent-line);pointer-events:none;z-index:5}
+.editor{width:520px;flex:none}
+.results{flex:1}
+.divider{width:1px;background:var(--border);position:relative;flex:none}
+.hdivider{height:1px;background:var(--border);position:relative;flex:none}
+.hdivider::after{content:"";position:absolute;top:-2px;left:50%;height:5px;width:32px;margin-left:-16px;border-radius:3px;background:var(--border-strong)}
+.phdr{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--border);background:var(--bg);font-size:12px;white-space:nowrap}
+.path{color:var(--muted);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btn{height:24px;display:inline-flex;align-items:center;gap:8px;padding:0 8px;border-radius:6px;font:500 12px var(--ui);border:1px solid transparent;white-space:nowrap;color:var(--fg)}
+.btn .sc{font:12px var(--mono);opacity:.72}
+.btn.primary{background:var(--accent);color:var(--accent-fg)}
+.btn.primary .ic.play{fill:currentColor;stroke-width:1.5}
+.btn.danger{background:var(--danger-fill);color:#fff}
+.btn.danger-outline{border-color:var(--danger);color:var(--danger)}
+.btn.secondary{background:var(--surface-3);border-color:var(--border)}
+.btn.ghost{color:var(--muted)}
+.btn.lg{height:32px;padding:0 12px;font-size:13px}
+.btn.dis{opacity:.45}
+kbd{font:11px/18px var(--mono);padding:0 8px;border-radius:4px;background:var(--surface-3);color:var(--muted);border:1px solid var(--border);white-space:nowrap}
+
+/* editor */
+.code{flex:1;display:flex;font:13px/20px var(--mono);padding-top:8px;overflow:hidden;min-height:0}
+.gutter{width:44px;flex:none;text-align:right;padding-right:4px;color:var(--subtle)}
+.gutter div{height:20px;position:relative}
+.gutter .cur{color:var(--fg)}
+.gutter .err::before{content:"";position:absolute;left:8px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--danger)}
+.lines{flex:1;min-width:0}
+.lines div{height:20px;padding-left:12px;white-space:pre}
+.lines .cur{background:var(--line-hl)}
+.squig{text-decoration:underline wavy var(--danger);text-underline-offset:3px}
+.caret{display:inline-block;width:2px;height:16px;background:var(--accent-line);vertical-align:-3px}
+.t-kw{color:var(--syn-kw)}.t-cls{color:var(--syn-cls)}.t-str{color:var(--syn-str)}.t-num{color:var(--syn-num)}.t-p{color:var(--muted)}.t-cm{color:var(--subtle);font-style:italic}
+
+/* results */
+.rtab{height:32px;display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--muted);position:relative;font-size:13px}
+.rtab.a{color:var(--fg);font-weight:500}
+.rtab.a::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--fg)}
+.badge{font:500 12px/18px var(--ui);padding:0 8px;border-radius:9px;background:var(--surface-3);color:var(--muted);text-align:center;white-space:nowrap}
+.badge.warn{background:var(--warn-bg);color:var(--warn)}
+.badge.err{background:var(--danger-bg);color:var(--danger)}
+.state{display:flex;align-items:center;gap:8px;color:var(--fg);font-size:12px}
+.state .ok{color:var(--ok)}.state .bad{color:var(--danger)}
+.sw{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.sw i{width:28px;height:16px;border-radius:8px;background:var(--surface-3);border:1px solid var(--border-strong);position:relative}
+.sw i::after{content:"";position:absolute;left:2px;top:2px;width:10px;height:10px;border-radius:50%;background:var(--muted)}
+.runs{height:40px;flex:none;display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--border);background:var(--surface);white-space:nowrap;overflow:hidden}
+.runs .lbl{font-size:12px;color:var(--muted);margin-right:4px}
+.run{height:24px;padding:0 8px;border-radius:6px;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.run b{font-weight:500;color:var(--fg)}
+.run.cur{background:var(--surface-3);color:var(--fg)}
+.run.bad b{color:var(--danger)}
+.run .ic{color:var(--muted)}
+.rbody{flex:1;overflow:hidden;padding:8px;display:flex;flex-direction:column;gap:8px;background:var(--bg);min-height:0}
+.card{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--bg);flex:none;position:relative}
+.card.grow{flex:1;display:flex;flex-direction:column;min-height:0}
+.chead{height:32px;display:flex;align-items:center;gap:8px;padding:0 4px 0 8px;background:var(--surface-2);border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap}
+.card.collapsed .chead{border-bottom:0}
+.chead .title{font-weight:500}
+.chead .meta{color:var(--muted);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chead .ic{color:var(--muted)}
+.link{color:var(--muted);text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:2px}
+.sbadge{font:500 12px/18px var(--ui);border:1px solid var(--border-strong);border-radius:4px;padding:0 8px;color:var(--muted);white-space:nowrap}
+.segc{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;height:24px;flex:none}
+.segc span{padding:0 8px;display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted)}
+.segc span+span{border-left:1px solid var(--border)}
+.segc .on{background:var(--surface-3);color:var(--fg)}
+.segc .on .ic{color:var(--fg)}
+.finput{height:24px;display:flex;align-items:center;gap:8px;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--muted);font-size:12px;width:160px;white-space:nowrap}
+.finput.on{border-color:var(--accent-line);color:var(--fg);box-shadow:0 0 0 2px var(--sel)}
+.finput .cnt{margin-left:auto;color:var(--muted)}
+.chip{height:24px;display:inline-flex;align-items:center;gap:8px;padding:0 8px;border:1px solid var(--border);border-radius:12px;font-size:12px;color:var(--muted);white-space:nowrap;flex:none}
+
+.tree{padding:4px 0;font:12px/24px var(--mono)}
+.row{display:flex;padding:0 8px 0 12px;height:24px;align-items:center;position:relative;white-space:nowrap}
+.row .key{width:160px;color:var(--muted);flex:none;overflow:hidden;text-overflow:ellipsis}
+.row .val{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row.ind{padding-left:30px}
+.row.hover{background:var(--hover)}
+.row .acts{margin-left:auto;display:flex;gap:4px;padding-left:8px}
+.row.hid{color:var(--muted);font-family:var(--ui);gap:8px}
+.row.hid .ic{color:var(--muted)}
+.vs i,.q-s i{font-style:normal;color:var(--muted)}
+.vn{color:var(--v-num)}.vb{color:var(--v-bool)}.vnull{color:var(--v-null);font-style:italic}
+.cls{font-weight:600;color:var(--fg)}
+.mask{color:var(--muted)}
+
+.tip{position:absolute;background:var(--popover);border:1px solid var(--border-strong);border-radius:6px;padding:4px 8px;font:12px/18px var(--ui);box-shadow:var(--shadow);white-space:nowrap;z-index:7;color:var(--fg)}
+.tip .m{color:var(--muted)}
+
+.tbl{overflow:hidden;position:relative}
+.card.grow .tbl{flex:1}
+table{border-collapse:separate;border-spacing:0;font:12px var(--mono);white-space:nowrap}
+th{position:sticky;top:0;background:var(--surface);font:500 12px var(--ui);color:var(--muted);text-align:left;height:28px;padding:0 12px;border-bottom:1px solid var(--border)}
+th .ic{vertical-align:-2px;margin-left:4px}
+th.sorted{color:var(--fg)}
+td{height:26px;padding:0 12px;border-bottom:1px solid var(--row-line);color:var(--fg)}
+td.idc{color:var(--muted)}
+td.num{color:var(--v-num)}td.bool{color:var(--v-bool)}
+tr.hover td{background:var(--hover)}
+tr.selrow td{background:var(--sel)}
+tr.selrow td:first-child{box-shadow:inset 2px 0 0 var(--accent-line)}
+tr.selidle td{background:var(--surface-3)}
+td mark{background:var(--surface-3);color:var(--fg);font-weight:600;border-radius:2px}
+.hscroll{height:12px;position:relative;border-top:1px solid var(--border);background:var(--surface);flex:none}
+.hscroll i{position:absolute;left:8px;top:3px;height:6px;width:60%;border-radius:3px;background:var(--border-strong)}
+.more-cols{position:absolute;right:0;top:0;height:28px;display:flex;align-items:center;gap:4px;padding:0 8px;font-size:12px;color:var(--muted);background:var(--surface);border-left:1px solid var(--border);border-bottom:1px solid var(--border)}
+.tnote{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--border);background:var(--bg)}
+.tnote .ic{color:var(--muted)}
+.tnote b{color:var(--fg);font-weight:500}
+.keyhints{display:flex;gap:16px;align-items:center;padding:8px 12px;border-top:1px solid var(--border);font-size:12px;color:var(--muted);background:var(--surface);flex:none;white-space:nowrap}
+.keyhints span{display:flex;gap:8px;align-items:center}
+
+.sbar{height:24px;flex:none;display:flex;align-items:center;padding:0 4px;border-top:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--muted);white-space:nowrap}
+.seg{padding:0 8px;display:flex;align-items:center;gap:8px;height:100%}
+.seg+.seg{border-left:1px solid var(--border)}
+.seg.right{margin-left:auto;gap:16px;font-variant-numeric:tabular-nums}
+.seg.prodseg{background:var(--prod-bg);color:var(--prod);font-weight:500}
+.seg.stgseg{background:var(--staging-bg);color:var(--staging);font-weight:500}
+.seg .okc{color:var(--ok)}
+
+/* queries */
+.qsum{display:flex;align-items:center;gap:16px;font-size:12px;color:var(--muted);white-space:nowrap;padding:0 4px}
+.qsum b{color:var(--fg);font-weight:500}
+.qlist{border:1px solid var(--border);border-radius:6px;overflow:hidden;flex:none}
+.q{display:flex;align-items:flex-start;gap:8px;padding:8px 8px 8px 12px;border-bottom:1px solid var(--row-line);font:12px/18px var(--mono);position:relative}
+.q:last-child{border-bottom:0}
+.q .idx{width:24px;color:var(--subtle);flex:none;text-align:right}
+.q .sql{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word}
+.q .ln{flex:none;font-family:var(--ui);font-size:12px}
+.q .t{flex:none;width:64px;text-align:right;color:var(--muted)}
+.q.slow::before,.q.grp::before,.q.write::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--warn)}
+.q.write::before{background:var(--danger)}
+.q.write{background:var(--danger-bg)}
+.q.slow .t{color:var(--warn);font-weight:600}
+.q.grp{background:var(--warn-bg)}
+.q.child{padding:4px 8px 4px 44px;color:var(--muted)}
+.q.child .sql{color:var(--muted)}
+.kw{color:var(--syn-kw)}.bind{color:var(--v-num)}
+.hint{display:flex;gap:8px;align-items:flex-start;padding:8px 12px;font-size:12px;color:var(--fg);background:var(--surface);border-top:1px solid var(--border);border-bottom:1px solid var(--row-line)}
+.hint .ic{color:var(--warn);margin-top:2px}
+
+/* overlays */
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:10}
+.dialog{position:absolute;z-index:11;left:50%;top:88px;width:500px;margin-left:-250px;background:var(--popover);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.sheet{position:absolute;z-index:11;left:50%;top:40px;width:460px;margin-left:-230px;background:var(--popover);border:1px solid var(--border-strong);border-top:0;border-radius:0 0 10px 10px;box-shadow:var(--shadow);overflow:hidden}
+.dlg-b{padding:16px}
+.dlg-h{display:flex;gap:12px;align-items:flex-start;margin-bottom:16px}
+.dlg-h>.ic{margin-top:2px}
+.dlg-h h3{font-size:15px;font-weight:600;margin-bottom:4px}
+.dlg-h p{color:var(--muted);font-size:12px}
+.kv{display:grid;grid-template-columns:72px 1fr;gap:4px 12px;font-size:12px;margin-bottom:12px}
+.kv dt{color:var(--muted)}
+.kv dd{font-family:var(--mono)}
+.preview{border:1px solid var(--border);border-radius:6px;font:12px/20px var(--mono);padding:4px 0;background:var(--bg);margin-bottom:12px}
+.preview div{padding:0 12px;white-space:pre}
+.preview .w{background:var(--danger-bg);box-shadow:inset 3px 0 0 var(--danger)}
+.preview .ln{color:var(--subtle);display:inline-block;width:20px}
+.detect{display:flex;gap:8px;align-items:flex-start;font-size:12px;margin-bottom:16px}
+.detect .ic{margin-top:2px}
+.detect.ok{color:var(--muted)}
+.detect.ok .ic{color:var(--ok)}
+.detect.bad{color:var(--fg)}
+.detect.bad .ic{color:var(--danger)}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:8px}
+.field label code{font-family:var(--mono);color:var(--fg)}
+.input{height:32px;display:flex;align-items:center;padding:0 12px;border:1px solid var(--accent-line);border-radius:6px;background:var(--bg);font:13px var(--mono);box-shadow:0 0 0 3px var(--sel)}
+.input .okm{margin-left:auto;color:var(--ok)}
+.fine{font-size:12px;color:var(--muted);margin-top:12px}
+.dlg-f{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--border);background:var(--surface)}
+.dlg-f .l{margin-right:auto;font-size:12px;color:var(--muted)}
+
+.palette{position:absolute;z-index:11;left:50%;top:72px;width:580px;margin-left:-290px;background:var(--popover);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.pin-row{height:44px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--border);font-size:14px}
+.pin-row .ic{color:var(--muted)}
+.pgrp{font-size:12px;font-weight:500;color:var(--muted);padding:8px 16px 4px}
+.pitem{height:32px;display:flex;align-items:center;gap:12px;padding:0 10px;margin:0 6px;border-radius:6px;font-size:13px;white-space:nowrap}
+.pitem .ic{color:var(--muted)}
+.pitem .m{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.pitem .r{margin-left:auto;display:flex;gap:8px;align-items:center}
+.pitem.on{background:var(--sel)}
+.pitem.on .ic{color:var(--fg)}
+.pfoot{display:flex;align-items:center;gap:12px;padding:8px 16px;border-top:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--muted);margin-top:6px}
+.pfoot span{display:flex;gap:8px;align-items:center;white-space:nowrap}
+
+.menu{position:absolute;z-index:11;background:var(--popover);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow);padding:4px;width:360px}
+.mnote{display:flex;align-items:center;gap:8px;padding:8px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--border);margin:-4px -4px 4px;padding:8px 12px}
+.mg{font-size:12px;font-weight:500;color:var(--muted);padding:8px 8px 4px}
+.mi{min-height:32px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:6px;font-size:13px;white-space:nowrap}
+.mi .ic{color:var(--muted)}
+.mi .r{margin-left:auto;display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px}
+.mi.on{background:var(--sel)}
+.mi.cur .ic.chk{color:var(--fg)}
+.mi.two{flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
+.mi .err{flex-basis:100%;padding-left:22px;font:12px/18px var(--mono);color:var(--danger);white-space:normal}
+.mi .err .btn{margin-left:8px;height:22px}
+.msep{height:1px;background:var(--border);margin:4px -4px}
+
+/* sidebar */
+.side{width:240px;flex:none;display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--border)}
+.side .sh{height:32px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;font-size:12px;font-weight:500;color:var(--muted)}
+.side .sh .m{font-weight:400}
+.side .search{margin:8px;height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--muted);font-size:12px}
+.hi{padding:6px 8px;display:flex;flex-direction:column;gap:2px;border-radius:6px;margin:0 4px}
+.hi .l1{font:12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hi .l2{display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted)}
+.hi .l2 .ic{color:var(--muted)}
+.hi .l2 .e{color:var(--danger)}
+.hi.on{background:var(--surface-3)}
+.sn{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;margin:0 4px;font-size:12px;border-radius:6px}
+.sn .ic{color:var(--muted)}
+.sn .m{margin-left:auto;font-size:12px;color:var(--muted)}
+
+/* error */
+.ecard{border:1px solid var(--border);border-radius:6px;overflow:hidden;box-shadow:inset 3px 0 0 var(--danger);flex:none;padding-bottom:4px}
+.ehead{display:flex;align-items:center;gap:8px;padding:8px 4px 0 16px;font-size:12px}
+.ehead .ic.e{color:var(--danger)}
+.ehead .cn{font:600 12px var(--mono)}
+.ehead .meta{color:var(--muted)}
+.emsg{padding:8px 12px 8px 16px;font:14px/20px var(--mono)}
+.eloc{padding:0 12px 12px 16px;display:flex;gap:8px;align-items:center;font-size:12px}
+.excerpt{margin:0 12px 12px 16px;border-radius:6px;font:12px/20px var(--mono);padding:4px 0;background:var(--surface)}
+.excerpt div{white-space:pre;padding-right:8px}
+.excerpt .ln{display:inline-block;width:36px;text-align:right;padding-right:12px;color:var(--subtle)}
+.excerpt .hit{background:var(--danger-bg)}
+.excerpt .hit .ln{color:var(--fg)}
+.fr-h{display:flex;align-items:center;gap:8px;padding:8px 8px 4px 16px;font-size:12px;color:var(--muted);border-top:1px solid var(--border)}
+.fr-h b{font-weight:500;color:var(--fg)}
+.fr{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 16px;font:12px var(--mono);white-space:nowrap}
+.fr .no{width:20px;color:var(--subtle)}
+.fr .fn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fr .file{margin-left:auto;font-family:var(--ui)}
+.fr.on{background:var(--hover)}
+.fr .ic{color:var(--muted)}
+.fr.vendor{color:var(--muted);font-family:var(--ui)}
+
+/* empty / first run */
+.empty{flex:1;display:flex;justify-content:center;padding-top:72px;overflow:hidden}
+.empty-in{width:560px}
+.empty h2{font-size:20px;font-weight:600;margin-bottom:4px}
+.empty .lead{color:var(--muted);margin-bottom:24px}
+.plist{border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;background:var(--bg)}
+.prow{height:44px;display:flex;align-items:center;gap:12px;padding:0 12px 0 16px;border-bottom:1px solid var(--row-line)}
+.prow:last-child{border-bottom:0}
+.prow>.ic{color:var(--muted)}
+.prow .nm{font-weight:500;width:140px}
+.prow .m{color:var(--muted);font-size:12px;flex:1}
+.prow .c{color:var(--muted);font-size:12px;width:96px}
+.prow .c2{color:var(--muted);font-size:12px;width:64px}
+.prow.on{background:var(--sel)}
+.pgl{font-size:12px;font-weight:500;color:var(--muted);padding:12px 16px 8px;border-bottom:1px solid var(--row-line)}
+.keys{display:flex;gap:24px;color:var(--muted);font-size:12px;margin-top:24px}
+.keys span{display:flex;gap:8px;align-items:center}
+.quiet{flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:var(--muted);font-size:12px;text-align:center}
+.quiet .t{color:var(--fg);font-size:13px;font-weight:500}
+.try{display:flex;flex-direction:column;gap:8px;margin-top:8px;width:340px;text-align:left}
+.try div{height:40px;display:flex;align-items:center;gap:12px;padding:0 12px;border:1px solid var(--border);border-radius:6px;color:var(--fg);font-size:12px}
+.try div .ic{color:var(--muted)}
+.try div code{font:12px var(--mono);color:var(--muted);margin-left:auto}
+.progress{height:2px;flex:none;background:var(--surface-3);position:relative;overflow:hidden}
+.progress i{position:absolute;left:22%;width:30%;top:0;bottom:0;background:var(--muted)}
+.stale{opacity:.5}
+.stale-note{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);padding:0 4px}
+.banner{display:flex;align-items:center;gap:12px;padding:8px 12px;font-size:12px;background:var(--surface-2);border-bottom:1px solid var(--border);flex:none;white-space:nowrap}
+.banner .ic{color:var(--muted)}
+.banner .m{color:var(--muted)}
+.wstrip{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:6px;background:var(--warn-bg);font-size:12px;flex:none;white-space:nowrap}
+.wstrip .ic{color:var(--warn)}
+.wstrip .m{color:var(--muted);overflow:hidden;text-overflow:ellipsis;font-family:var(--mono)}
+.wstrip .link{margin-left:auto;color:var(--fg)}
+.back{display:flex;align-items:center;gap:8px;font-size:12px;flex:none}
+.out{font:12px/20px var(--mono);flex:none}
+.out .sec{font:500 12px var(--ui);color:var(--muted);padding:8px 0 4px}
+.out .wl{display:flex;gap:8px;align-items:flex-start;padding:8px 12px;border-bottom:1px solid var(--row-line)}
+.out .wl .ic{color:var(--warn);margin-top:3px}
+.out .wl .f{margin-left:auto;font-family:var(--ui);white-space:nowrap}
+.out .sl{display:flex;gap:12px;padding:0 12px;white-space:pre}
+.out .sl .ts{color:var(--subtle)}
+.out .sl.err{color:var(--danger)}
+.out .sl .tag{color:var(--muted)}
+.box{border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.infoline{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding:0 4px;flex:none}
+.infoline .okc{color:var(--ok)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 24 24"><path d="M21 12h-8M21 6H8M21 18h-8M3 6v4c0 1.1.9 2 2 2h3M3 10v6c0 1.1.9 2 2 2h3"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M15 12H3M17 18H3M21 6H3"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21M22 21H7M5 11l9 9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></symbol>
+  <symbol id="i-container" viewBox="0 0 24 24"><path d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.72 1.72 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.72 1.72 0 0 0 1.7 0l10.3-6c.5-.3.9-1 .9-1.5Z"/><path d="M10 21.9V14L2.1 9.1M10 14l11.9-6.9M14 19.8v-8.1M18 17.5V9.4"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-alert-c" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-check-c" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-xcircle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2M8.5 2h7M7 16h10"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.46V19l4 2v-8.54z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="m21 16-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16"/></symbol>
+  <symbol id="i-sort-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/></symbol>
+  <symbol id="i-file-code" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 12.5 8 15l2 2.5M14 12.5l2 2.5-2 2.5"/></symbol>
+</svg>
+
+<div class="page-h">
+  <h1>tinker-rs main window, iteration 2</h1>
+  <p>15 frames for GPUI / gpui-kit 0.12. Dark is the default. Captions name the iteration-1 critique items they answer: Vc = visual, Ic = interaction, Uc = usage.</p>
+  <button id="theme" type="button"><svg class="ic"><use href="#i-sun"/></svg><span>Switch to light</span></button>
+</div>
+
+<!-- ============ A ============ -->
+<section class="frame" id="f-A">
+  <div class="cap">
+    <div class="lbl">A</div>
+    <h2>Main window, local project, after a run</h2>
+    <ul>
+      <li><b>Local is neutral.</b> The tab says "laravel" with no dot. Only staging (teal dot) and production (red PROD pill) carry colour.</li>
+      <li>Project, connection and PHP are one <b>borderless segmented control</b>. The worker has its own glyph and word ("ready"), never a dot.</li>
+      <li>Each fact appears once: the path in the editor header, the total time on the run chip, the php/SQL/memory split in the status bar. The results header says only "Done".</li>
+      <li>Strings are in the text colour with muted quotes. Only numbers, bools and null are coloured. The <code>id</code> column is muted.</li>
+      <li><b>$hidden is masked.</b> The tree folds <code>password</code> and <code>remember_token</code> into "hidden (2)" with an eye to reveal them. The table leaves those columns out and shows a "+2 hidden" chip.</li>
+      <li>The editor has focus (caret). The table's selected row is grey because the results pane isn't focused.</li>
+    </ul>
+    <p class="ans">Answers Vc1, Vc3, Vc4, Vc5, Vc6, Ic3, Ic8, Uc2, Uc5</p>
+  </div>
+  <div class="win" id="winA">
+    <div class="hdr" data-tabs="laravel:::a, shop:staging:staging:, shop:prod-web-1:prod:" data-ctx="folder:laravel;laptop:Herd;code:PHP 8.5.12" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor">
+        <div class="phdr">
+          <span class="path">~/Sites/laravel</span>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div class="cur">2</div></div>
+          <div class="lines">
+            <div>dump<span class="t-p">(</span><span class="t-cls">User</span><span class="t-p">::</span>first<span class="t-p">());</span></div>
+            <div class="cur"><span class="t-cls">User</span><span class="t-p">::</span>all<span class="t-p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result <span class="badge">2</span></div>
+          <div class="rtab">Queries <span class="badge">2</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="state"><svg class="ic ok"><use href="#i-check"/></svg>Done</div>
+          <div class="ibtn sm" title="Clear results ⌘K"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur"><b>#3</b><span>10 rows</span><span>72 ms</span></span>
+          <span class="run"><b>#2</b><span>10 rows</span><span>81 ms</span></span>
+          <span class="run"><b>#1</b><span>10 rows</span><span>1.4 s cold</span></span>
+        </div>
+        <div class="rbody">
+          <div class="card">
+            <div class="chead">
+              <svg class="ic"><use href="#i-down"/></svg><span class="title">dump</span><span class="link">line 1</span><span class="sbadge">model</span><span class="meta">App\Models\User #1169</span>
+              <div class="spacer"></div>
+              <div class="segc"><span class="on"><svg class="ic"><use href="#i-tree"/></svg>Tree</span><span><svg class="ic"><use href="#i-text"/></svg>Text</span></div>
+              <div class="ibtn sm" title="Copy"><svg class="ic"><use href="#i-copy"/></svg></div>
+              <div class="ibtn sm" title="Pin result: keep above new runs"><svg class="ic"><use href="#i-pin"/></svg></div>
+            </div>
+            <div class="tree">
+              <div class="row"><span class="key">id</span><span class="val vn">1</span></div>
+              <div class="row"><span class="key">name</span><span class="val vs"><i>"</i>User 1<i>"</i></span></div>
+              <div class="row hover"><span class="key">email</span><span class="val vs"><i>"</i>user1@example.test<i>"</i></span>
+                <span class="acts"><span class="ibtn sm on"><svg class="ic"><use href="#i-copy"/></svg></span><span class="ibtn sm"><svg class="ic"><use href="#i-more"/></svg></span></span>
+                <div class="tip" style="right:8px;top:28px">Copy value <span class="m">⌥ copy path</span> <span style="font-family:var(--mono)">User::first()-&gt;email</span></div>
+              </div>
+              <div class="row"><span class="key">email_verified_at</span><span class="val vs"><i>"</i>2026-12-02 10:28:53<i>"</i></span></div>
+              <div class="row"><span class="key">created_at</span><span class="val vs"><i>"</i>2026-12-02 10:28:54<i>"</i></span></div>
+              <div class="row"><span class="key">updated_at</span><span class="val vs"><i>"</i>2026-12-02 10:28:54<i>"</i></span></div>
+              <div class="row hid"><svg class="ic"><use href="#i-right"/></svg><svg class="ic"><use href="#i-lock"/></svg>hidden (2)<span class="mask">password, remember_token</span><span class="acts"><span class="ibtn sm" title="Reveal hidden attributes"><svg class="ic"><use href="#i-eye"/></svg></span></span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="chead">
+              <svg class="ic"><use href="#i-down"/></svg><span class="title">Result</span><span class="link">line 2</span><span class="sbadge">collection(10)</span>
+              <span class="chip" title="password and remember_token are $hidden"><svg class="ic"><use href="#i-eye-off"/></svg>+2 hidden</span>
+              <div class="spacer"></div>
+              <div class="finput" style="width:128px"><svg class="ic"><use href="#i-filter"/></svg>Filter <kbd style="margin-left:auto">/</kbd></div>
+              <div class="segc"><span><svg class="ic"><use href="#i-tree"/></svg></span><span class="on"><svg class="ic"><use href="#i-table"/></svg>Table</span><span><svg class="ic"><use href="#i-text"/></svg></span></div>
+              <div class="ibtn sm" title="Copy as CSV"><svg class="ic"><use href="#i-copy"/></svg></div>
+              <div class="ibtn sm" title="Expand to panel"><svg class="ic"><use href="#i-max"/></svg></div>
+            </div>
+            <div class="tbl">
+              <table><thead><tr><th>id</th><th>name</th><th>email</th><th>email_verified_at</th><th>created_at</th><th>updated_at</th></tr></thead>
+              <tbody data-users="id,name,email,ev,ca,ua" data-n="8" data-selidle="2"></tbody></table>
+              <div class="more-cols">+1 column <svg class="ic"><use href="#i-right"/></svg></div>
+            </div>
+            <div class="hscroll"><i style="width:78%"></i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>sqlite</div>
+      <div class="seg right"><span>php 58 ms</span><span>SQL 8.2 ms</span><span>4.8 MB</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ B ============ -->
+<section class="frame" id="f-B">
+  <div class="cap">
+    <div class="lbl">B</div>
+    <h2>Queries: N+1 group and a write query</h2>
+    <ul>
+      <li>The Queries badge turns amber for a repeat or a slow query, so the problem shows while Result is open.</li>
+      <li>Repeated shapes group (×10) with an <b>N+1</b> flag, the editor line and a one-line fix hint. A query over the slow threshold gets an amber edge and bold time.</li>
+      <li>After a run, every query that changed data (INSERT, UPDATE, DELETE, TRUNCATE, DDL) gets a <b>red edge and a "write" badge</b>. This is runtime truth, so it also catches writes the token scan missed. Local runs are never confirmed, but are still marked.</li>
+      <li>The summary separates facts with space, not "·" chains. The "hover to copy" hint is gone; copy lives on row hover.</li>
+    </ul>
+    <p class="ans">Answers Ic1 (write marking), Vc4, Vc7, U6</p>
+  </div>
+  <div class="win">
+    <div class="hdr" data-tabs="laravel:::a, shop:staging:staging:, shop:prod-web-1:prod:" data-ctx="folder:laravel;laptop:Herd;code:PHP 8.5.12" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor" style="width:470px">
+        <div class="phdr">
+          <span class="path">~/Sites/laravel</span>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div><div>7</div><div>8</div><div class="cur">9</div></div>
+          <div class="lines">
+            <div><span class="t-p">$</span>user <span class="t-p">=</span> <span class="t-cls">User</span><span class="t-p">::</span>first<span class="t-p">();</span></div>
+            <div><span class="t-cls">User</span><span class="t-p">::</span>all<span class="t-p">()</span></div>
+            <div>    <span class="t-p">-&gt;</span>map<span class="t-p">(</span><span class="t-kw">fn</span> <span class="t-p">($</span>u<span class="t-p">) =&gt; [</span></div>
+            <div>        <span class="t-str">'name'</span> <span class="t-p">=&gt; $</span>u<span class="t-p">-&gt;</span>name<span class="t-p">,</span></div>
+            <div>        <span class="t-str">'sessions'</span> <span class="t-p">=&gt;</span> <span class="t-cls">DB</span><span class="t-p">::</span>table<span class="t-p">(</span><span class="t-str">'sessions'</span><span class="t-p">)</span></div>
+            <div>            <span class="t-p">-&gt;</span>where<span class="t-p">(</span><span class="t-str">'user_id'</span><span class="t-p">, $</span>u<span class="t-p">-&gt;</span>id<span class="t-p">)-&gt;</span>count<span class="t-p">(),</span></div>
+            <div>    <span class="t-p">]);</span></div>
+            <div></div>
+            <div class="cur"><span class="t-p">$</span>user<span class="t-p">-&gt;</span>update<span class="t-p">([</span><span class="t-str">'last_seen_at'</span> <span class="t-p">=&gt;</span> now<span class="t-p">()]);</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab">Result <span class="badge">1</span></div>
+          <div class="rtab a">Queries <span class="badge warn">13</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="state"><svg class="ic ok"><use href="#i-check"/></svg>Done</div>
+          <div class="ibtn sm"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur"><b>#4</b><span>13 queries</span><span>91 ms</span></span>
+          <span class="run"><b>#3</b><span>10 rows</span><span>72 ms</span></span>
+          <span class="run"><b>#2</b><span>10 rows</span><span>81 ms</span></span>
+        </div>
+        <div class="rbody">
+          <div class="qsum">
+            <span><b>13 queries</b></span><span>10.6 ms total</span><span>slowest <span style="color:var(--warn)">6.4 ms</span></span><span style="color:var(--warn)">1 repeated</span><span style="color:var(--danger)">1 write</span>
+            <div class="spacer"></div>
+            <div class="segc"><span class="on"><svg class="ic"><use href="#i-layers"/></svg>Grouped</span><span>In order</span></div>
+          </div>
+          <div class="qlist">
+            <div class="q slow"><span class="idx">1</span><span class="sql"><span class="kw">select</span> * <span class="kw">from</span> "users" <span class="kw">limit</span> <span class="bind">1</span></span><span class="badge warn">slow</span><span class="ln link">line 1</span><span class="t">6.40 ms</span></div>
+            <div class="q"><span class="idx">2</span><span class="sql"><span class="kw">select</span> * <span class="kw">from</span> "users"</span><span class="ln link">line 2</span><span class="t">0.42 ms</span></div>
+            <div class="q grp"><span class="idx"><svg class="ic" style="color:var(--muted)"><use href="#i-down"/></svg></span><span class="sql"><span class="kw">select count</span>(*) <span class="kw">as</span> aggregate <span class="kw">from</span> "sessions" <span class="kw">where</span> "user_id" = <span class="bind">?</span></span><span class="badge warn">×10</span><span class="badge warn">N+1</span><span class="ln link">line 5</span><span class="t">2.96 ms</span></div>
+            <div class="q child"><span class="idx">3</span><span class="sql">user_id = <span class="bind">1</span></span><span class="t">0.34 ms</span></div>
+            <div class="q child"><span class="idx">4</span><span class="sql">user_id = <span class="bind">2</span></span><span class="t">0.29 ms</span></div>
+            <div class="q child"><span class="idx">5</span><span class="sql">user_id = <span class="bind">3</span></span><span class="t">0.30 ms</span></div>
+            <div class="q child"><span class="idx"></span><span class="sql" style="font-family:var(--ui)">Show 7 more</span><span class="t"></span></div>
+            <div class="hint"><svg class="ic"><use href="#i-alert"/></svg><span>The same query ran 10 times from line 5, once per user. One <code style="font-family:var(--mono);white-space:nowrap">whereIn('user_id', …)-&gt;groupBy('user_id')</code> query returns the same counts.</span></div>
+            <div class="q write"><span class="idx">13</span><span class="sql"><span class="kw">update</span> "users" <span class="kw">set</span> "last_seen_at" = <span class="bind">'2026-12-02 10:45:31'</span>, "updated_at" = <span class="bind">'2026-12-02 10:45:31'</span> <span class="kw">where</span> "id" = <span class="bind">1</span></span><span class="badge err">write</span><span class="ln link">line 9</span><span class="t">0.88 ms</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>sqlite</div>
+      <div class="seg right"><span>php 73 ms</span><span>SQL 10.6 ms</span><span>5.1 MB</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ C ============ -->
+<section class="frame" id="f-C">
+  <div class="cap">
+    <div class="lbl">C</div>
+    <h2>Production: first run on this connection</h2>
+    <ul>
+      <li>Production red is limited to <b>three signals</b>: the tab pill, the 2 px edge across both panes and the status-bar segment. The switcher, path and Run label stay neutral, so violet Run never sits next to red.</li>
+      <li>The <b>first run per connection per app launch</b> shows this light sheet: target, path, versions, and what the scan found. There's nothing to type. ↵ runs, esc cancels.</li>
+      <li>Copy is honest: "No direct writes detected", never "read-only" or "safe".</li>
+      <li>On SSH the PHP segment is read-only (lock, no chevron): it's the remote binary.</li>
+    </ul>
+    <div class="wt">Native window title (Window menu, ⌘`, Mission Control)<div><svg class="ic"><use href="#i-server"/></svg>shop prod-web-1 <span class="pill">PROD</span></div></div>
+    <p class="ans">Answers Vc2, Ic1, Uc1; NOTES Q2, Q3</p>
+  </div>
+  <div class="win" id="winC">
+    <div class="hdr" data-tabs="laravel:::, shop:staging:staging:, shop:prod-web-1:prod:a" data-ctx="folder:shop;server:prod-web-1;!PHP 8.3.14" data-worker="ready"></div>
+    <div class="body prod">
+      <div class="pane editor">
+        <div class="phdr">
+          <span class="path">deploy@prod-web-1:/var/www/shop/current</span>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div class="cur">3</div></div>
+          <div class="lines">
+            <div><span class="t-cls">Order</span><span class="t-p">::</span>where<span class="t-p">(</span><span class="t-str">'status'</span><span class="t-p">,</span> <span class="t-str">'pending'</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>where<span class="t-p">(</span><span class="t-str">'customer_id'</span><span class="t-p">,</span> <span class="t-num">2291</span><span class="t-p">)</span></div>
+            <div class="cur">    <span class="t-p">-&gt;</span>get<span class="t-p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result</div>
+          <div class="rtab">Queries</div>
+          <div class="rtab">Output</div>
+        </div>
+        <div class="quiet">
+          <div class="t">No runs on prod-web-1 yet</div>
+          <div>Code that may write asks for the host name every time.</div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg prodseg"><svg class="ic"><use href="#i-server"/></svg>production</div>
+      <div class="seg">Laravel 12.40.2</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>mysql</div>
+      <div class="seg right"><span>38 ms latency</span></div>
+    </div>
+    <div class="scrim"></div>
+    <div class="sheet">
+      <div class="dlg-b">
+        <div class="dlg-h">
+          <div><h3>Run on prod-web-1?</h3><p>First run on this production connection since tinker-rs opened.</p></div>
+        </div>
+        <dl class="kv">
+          <dt>Target</dt><dd>deploy@prod-web-1 (SSH)</dd>
+          <dt>Path</dt><dd>/var/www/shop/current</dd>
+          <dt>App</dt><dd>Laravel 12.40.2, PHP 8.3.14, APP_ENV production</dd>
+        </dl>
+        <div class="detect ok" style="margin-bottom:0"><svg class="ic"><use href="#i-check-c"/></svg><span>No direct writes detected. Writes inside your own methods can't be seen before the run.</span></div>
+      </div>
+      <div class="dlg-f">
+        <span class="btn secondary lg">Cancel <kbd>esc</kbd></span>
+        <span class="btn primary lg"><svg class="ic play"><use href="#i-play"/></svg>Run <kbd style="background:rgba(0,0,0,.2);border-color:transparent;color:#fff">↵</kbd></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ C2 ============ -->
+<section class="frame" id="f-C2">
+  <div class="cap">
+    <div class="lbl">C2</div>
+    <h2>Production: possible writes detected</h2>
+    <ul>
+      <li>A Rust token scan (no PHP round-trip, ignores comments and strings) found <code>update</code> on line 2. On production this confirm appears <b>every time</b> writes are detected, with no "don't ask again".</li>
+      <li>Focus starts in the field. The button stays disabled until the host name matches, then <b>⇧⌘↵</b> (⌘⇧↵) or ↵ runs. ⌘↵ stays "new tab" in the palette. A second ⌘R while open does nothing.</li>
+      <li>Flagged lines use the danger tint. The footnote says what the scan can't see.</li>
+      <li>If the first run on a connection also has writes, only this confirm shows, not both.</li>
+      <li>Staging: this dialog only on detected writes, without typing, and a per-connection "Confirm writes" setting (on by default). Local: never.</li>
+    </ul>
+    <p class="ans">Answers Ic1, Uc1; NOTES Q3</p>
+  </div>
+  <div class="win" id="winC2"></div>
+</section>
+
+<!-- ============ D ============ -->
+<section class="frame" id="f-D">
+  <div class="cap">
+    <div class="lbl">D</div>
+    <h2>First run, no project</h2>
+    <ul>
+      <li>The window asks one question: which project? Sandbox is first and selected, so ↵ boots it.</li>
+      <li>Rows use <b>bare 14 px icons</b> (no tinted squares) and aligned columns for framework and PHP instead of "·" chains. The group label is sentence case.</li>
+      <li>Herd-found Laravel projects and a Testbench package are listed. Open folder and Add connection are secondary.</li>
+    </ul>
+    <p class="ans">Answers Vc7, U8</p>
+  </div>
+  <div class="win">
+    <div class="hdr" data-tabs="New tab:::a" data-ctx="folder:Open project" data-worker=""></div>
+    <div class="empty">
+      <div class="empty-in">
+        <h2>Open a project</h2>
+        <p class="lead">Pick a project to boot, or try something in the plain PHP sandbox.</p>
+        <div class="plist">
+          <div class="prow on"><svg class="ic"><use href="#i-flask"/></svg><span class="nm">Sandbox</span><span class="m">Plain PHP, no project</span><span class="c">PHP 8.5</span><kbd>↵</kbd></div>
+          <div class="pgl">Found in ~/Sites by Herd</div>
+          <div class="prow"><svg class="ic"><use href="#i-folder"/></svg><span class="nm">tradeflow</span><span class="m">~/Sites/tradeflow</span><span class="c">Laravel 13</span><span class="c2">PHP 8.4</span></div>
+          <div class="prow"><svg class="ic"><use href="#i-folder"/></svg><span class="nm">verify</span><span class="m">~/Sites/verify</span><span class="c">Laravel 13</span><span class="c2">PHP 8.5</span></div>
+          <div class="prow"><svg class="ic"><use href="#i-folder"/></svg><span class="nm">quizable</span><span class="m">~/Sites/quizable</span><span class="c">Laravel 12</span><span class="c2">PHP 8.4</span></div>
+          <div class="prow"><svg class="ic"><use href="#i-box"/></svg><span class="nm">laravel-data</span><span class="m">~/Sites/laravel-data</span><span class="c">Testbench 10</span><span class="c2">PHP 8.4</span></div>
+          <div class="prow" style="height:40px"><span class="m" style="padding-left:26px">Show 51 more</span><span style="font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center"><kbd>/</kbd>search</span></div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <span class="btn secondary lg"><svg class="ic"><use href="#i-folder-open"/></svg>Open folder…<span class="sc">⌘O</span></span>
+          <span class="btn ghost lg"><svg class="ic"><use href="#i-plug"/></svg>Add a Docker or SSH connection</span>
+        </div>
+        <div class="keys">
+          <span><kbd>⌘R</kbd>Run</span>
+          <span><kbd>⇧⌘P</kbd>Commands</span>
+          <span><kbd>⌘B</kbd>History and snippets</span>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">No project</div>
+      <div class="seg right"><span>PHP 8.5.12 from Herd</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ D2 ============ -->
+<section class="frame" id="f-D2">
+  <div class="cap">
+    <div class="lbl">D2</div>
+    <h2>Sandbox opened with starter code</h2>
+    <ul>
+      <li>The editor opens with a <b>collection pipeline</b> that shows each step with <code>-&gt;dump()</code>, which is Leo's core task. Comments say how to run it.</li>
+      <li>The empty results pane offers three examples that replace the editor's code (⌘-click opens a new tab).</li>
+      <li><b>Re-run on change</b> sits in the results header, off by default. It's locked off on staging and production connections.</li>
+      <li>The worker is "warming" (spinner glyph, own word). It is never shown as a coloured dot.</li>
+    </ul>
+    <p class="ans">Answers Uc3, U10, Ic3</p>
+  </div>
+  <div class="win">
+    <div class="hdr" data-tabs="Sandbox:::a" data-ctx="flask:Sandbox;laptop:Herd;code:PHP 8.5.12" data-worker="warming"></div>
+    <div class="body">
+      <div class="pane editor">
+        <div class="phdr">
+          <span class="path">scratch.php</span>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div><div>7</div><div>8</div><div class="cur">9</div></div>
+          <div class="lines">
+            <div class="t-cm">// Each -&gt;dump() shows the value at that step. ⌘R runs.</div>
+            <div class="t-cm">// Select a few lines and press ⇧⌘R to run just those.</div>
+            <div>collect<span class="t-p">([</span><span class="t-num">3</span><span class="t-p">,</span> <span class="t-num">1</span><span class="t-p">,</span> <span class="t-num">4</span><span class="t-p">,</span> <span class="t-num">1</span><span class="t-p">,</span> <span class="t-num">5</span><span class="t-p">,</span> <span class="t-num">9</span><span class="t-p">,</span> <span class="t-num">2</span><span class="t-p">,</span> <span class="t-num">6</span><span class="t-p">])</span></div>
+            <div>    <span class="t-p">-&gt;</span>filter<span class="t-p">(</span><span class="t-kw">fn</span> <span class="t-p">($</span>n<span class="t-p">) =&gt; $</span>n <span class="t-p">&gt;</span> <span class="t-num">2</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>dump<span class="t-p">()</span></div>
+            <div>    <span class="t-p">-&gt;</span>map<span class="t-p">(</span><span class="t-kw">fn</span> <span class="t-p">($</span>n<span class="t-p">) =&gt; $</span>n <span class="t-p">*</span> <span class="t-num">10</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>dump<span class="t-p">()</span></div>
+            <div>    <span class="t-p">-&gt;</span>sort<span class="t-p">()</span></div>
+            <div class="cur">    <span class="t-p">-&gt;</span>values<span class="t-p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result</div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="sw"><i></i>Re-run on change</div>
+        </div>
+        <div class="quiet">
+          <svg class="ic i24"><use href="#i-play"/></svg>
+          <div class="t">Press ⌘R to run the pipeline</div>
+          <div>or start from an example</div>
+          <div class="try">
+            <div><svg class="ic"><use href="#i-layers"/></svg>Collection pipeline<code>collect()-&gt;…</code></div>
+            <div><svg class="ic"><use href="#i-text"/></svg>String helpers<code>Str::of('…')-&gt;title()</code></div>
+            <div><svg class="ic"><use href="#i-history"/></svg>Dates<code>now()-&gt;addWeekdays(3)</code></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Illuminate\Support 13.45</div>
+      <div class="seg right"><span>PHP 8.5.12 from Herd</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ E ============ -->
+<section class="frame" id="f-E">
+  <div class="cap">
+    <div class="lbl">E</div>
+    <h2>Error card, sidebar open, pinned result</h2>
+    <ul>
+      <li>The error card has <b>one</b> marker: the 3 px danger bar. The tinted header and the excerpt border are gone; the excerpt is a flat surface with the hit line tinted.</li>
+      <li>App frames open the editor, vendor frames fold into one row. The editor gutter marks line 2.</li>
+      <li>The sidebar uses sentence-case labels and spacing instead of "·" chains. History entries can be <b>starred</b> (kept forever). That is a different thing from <b>pinning a result</b> (pin icon, keeps the card above new runs in this tab).</li>
+      <li>The worker is warming, shown with its spinner glyph and word.</li>
+    </ul>
+    <p class="ans">Answers Vc7, Ic5 (pin vs star), Vc8</p>
+  </div>
+  <div class="win">
+    <div class="hdr" data-tabs="laravel:::a, shop:prod-web-1:prod:" data-ctx="folder:laravel;laptop:Herd;code:PHP 8.5.12" data-worker="warming" data-opts="side"></div>
+    <div class="body">
+      <div class="side">
+        <div class="search"><svg class="ic"><use href="#i-search"/></svg>Search history and snippets</div>
+        <div class="sh"><svg class="ic"><use href="#i-down"/></svg>History<span class="spacer"></span><span class="m">this project</span></div>
+        <div class="hi on"><div class="l1">$user = User::find(3); $user-&gt;renewSu…</div><div class="l2"><span>now</span><span class="e">error</span></div></div>
+        <div class="hi"><div class="l1">User::count()</div><div class="l2"><span>10:43</span><span>18 ms</span></div></div>
+        <div class="hi"><div class="l1">dump(User::first()); User::all()</div><div class="l2"><span>10:42</span><span>72 ms</span><svg class="ic" style="margin-left:auto"><use href="#i-star"/></svg></div></div>
+        <div class="hi"><div class="l1">User::where('email', 'user4@exampl…</div><div class="l2"><span>10:20</span><span>31 ms</span></div></div>
+        <div class="hi"><div class="l1">$order = Order::find(4812); $order-&gt;…</div><div class="l2"><span>Yesterday</span><span class="pill" style="font-size:12px">PROD</span><span>prod-web-1</span></div></div>
+        <div class="sh" style="margin-top:8px"><svg class="ic"><use href="#i-down"/></svg>Snippets<span class="spacer"></span><span class="m">6</span></div>
+        <div class="sn"><svg class="ic"><use href="#i-bookmark"/></svg>Recent users<span class="m">project</span></div>
+        <div class="sn"><svg class="ic"><use href="#i-bookmark"/></svg>User by email<span class="m">project</span></div>
+        <div class="sn"><svg class="ic"><use href="#i-bookmark"/></svg>Failed jobs, last 24 h<span class="m">global</span></div>
+        <div class="sn"><svg class="ic"><use href="#i-bookmark"/></svg>Route list<span class="m">global</span></div>
+      </div>
+      <div class="pane editor" style="width:360px">
+        <div class="phdr">
+          <span class="path">~/Sites/laravel</span>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div class="err cur">2</div></div>
+          <div class="lines">
+            <div><span class="t-p">$</span>user <span class="t-p">=</span> <span class="t-cls">User</span><span class="t-p">::</span>find<span class="t-p">(</span><span class="t-num">3</span><span class="t-p">);</span></div>
+            <div class="cur"><span class="squig"><span class="t-p">$</span>user<span class="t-p">-&gt;</span>renewSubscription<span class="t-p">()</span></span><span class="t-p">;</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result <span class="badge err">1</span></div>
+          <div class="rtab">Queries <span class="badge">2</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="state"><svg class="ic bad"><use href="#i-xcircle"/></svg>Error</div>
+          <div class="ibtn sm"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur bad"><b>#6</b><span>error</span><span>64 ms</span></span>
+          <span class="run"><svg class="ic"><use href="#i-pin"/></svg><b>#5</b><span>int</span><span>18 ms</span></span>
+          <span class="run"><b>#4</b><span>10 rows</span><span>72 ms</span></span>
+        </div>
+        <div class="rbody">
+          <div class="card collapsed">
+            <div class="chead">
+              <svg class="ic" style="color:var(--fg)"><use href="#i-pin"/></svg><span class="title">Pinned</span><span class="meta">run #5 User::count()</span>
+              <div class="spacer"></div>
+              <span class="vn" style="font-family:var(--mono)">10</span>
+              <div class="ibtn sm" title="Unpin"><svg class="ic"><use href="#i-x"/></svg></div>
+            </div>
+          </div>
+          <div class="ecard">
+            <div class="ehead">
+              <svg class="ic e"><use href="#i-xcircle"/></svg><span class="cn">Error</span><span class="meta">thrown in app code</span>
+              <div class="spacer"></div>
+              <div class="ibtn sm" title="Copy error and trace"><svg class="ic"><use href="#i-copy"/></svg></div>
+            </div>
+            <div class="emsg">Call to a member function renew() on null</div>
+            <div class="eloc"><span class="link" style="font-family:var(--mono)">app/Services/BillingService.php:41</span><span class="btn ghost" style="height:24px"><svg class="ic"><use href="#i-ext"/></svg>Open in PhpStorm</span></div>
+            <div class="excerpt">
+              <div><span class="ln">39</span>    <span class="t-kw">public function</span> renew<span class="t-p">(</span><span class="t-cls">User</span> <span class="t-p">$</span>user<span class="t-p">):</span> <span class="t-cls">Subscription</span></div>
+              <div><span class="ln">40</span>    <span class="t-p">{</span></div>
+              <div class="hit"><span class="ln">41</span>        <span class="t-kw">return</span> <span class="t-p">$</span>user<span class="t-p">-&gt;</span>subscription<span class="t-p">-&gt;</span>renew<span class="t-p">(</span>now<span class="t-p">()-&gt;</span>addMonth<span class="t-p">());</span></div>
+              <div><span class="ln">42</span>    <span class="t-p">}</span></div>
+            </div>
+            <div class="fr-h"><b>Stack</b><span>3 app frames</span><span class="spacer"></span><span class="segc"><span class="on">App</span><span>All</span></span></div>
+            <div class="fr on"><span class="no">0</span><span class="fn">App\Services\BillingService-&gt;renew()</span><span class="file link">BillingService.php:41</span><svg class="ic"><use href="#i-ext"/></svg></div>
+            <div class="fr"><span class="no">1</span><span class="fn">App\Models\User-&gt;renewSubscription()</span><span class="file link">User.php:58</span><svg class="ic"><use href="#i-ext"/></svg></div>
+            <div class="fr"><span class="no">2</span><span class="fn">your code</span><span class="file link">editor line 2</span><svg class="ic"><use href="#i-code"/></svg></div>
+            <div class="fr vendor"><span class="no"></span><svg class="ic"><use href="#i-right"/></svg>9 vendor frames (runner, framework boot)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>sqlite</div>
+      <div class="seg right"><span>php 51 ms</span><span>SQL 1.1 ms</span><span>4.2 MB</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ F ============ -->
+<section class="frame" id="f-F">
+  <div class="cap">
+    <div class="lbl">F</div>
+    <h2>Narrow window (520 px), stacked, mid-run on production</h2>
+    <ul>
+      <li>Stacking is decided by the <b>results pane width</b>: when it would drop below ~440 px, the editor goes above. The user's split is kept; nothing auto-shrinks.</li>
+      <li>Tabs shrink to their names but never fold into a menu, so a <b>prod tab is always visible</b> with its pill. Project, connection and PHP fold into one <b>target chip</b> in the editor header; it keeps the <b>PROD</b> text in neutral type.</li>
+      <li>The run strip keeps the <b>last 3 runs as chips</b> (older ones are in History). Run #3 stays dimmed until #4 sends output.</li>
+      <li>While running: outlined Stop ⌘. with elapsed time, a neutral progress line, and the worker glyph switches to a spinner.</li>
+    </ul>
+    <p class="ans">Answers Ic6, Uc6, Ic5; NOTES Q6</p>
+  </div>
+  <div class="win narrow">
+    <div class="hdr" data-tabs="laravel:::, shop:::s, shop::prod:a" data-worker="busy" data-opts="narrow nonew"></div>
+    <div class="body prod" style="flex-direction:column">
+      <div class="pane" style="height:176px;flex:none">
+        <div class="phdr">
+          <span class="fchip"><b>PROD</b><span>prod-web-1</span><svg class="ic"><use href="#i-down"/></svg></span><span class="path">/var/www/shop/current</span>
+          <div class="spacer"></div>
+          <span class="state" style="color:var(--muted);font-variant-numeric:tabular-nums">1.2 s</span><span class="btn danger-outline"><svg class="ic"><use href="#i-square"/></svg>Stop<span class="sc">⌘.</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div class="cur">3</div></div>
+          <div class="lines">
+            <div><span class="t-cls">Order</span><span class="t-p">::</span>where<span class="t-p">(</span><span class="t-str">'status'</span><span class="t-p">,</span> <span class="t-str">'pending'</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>latest<span class="t-p">()-&gt;</span>take<span class="t-p">(</span><span class="t-num">20</span><span class="t-p">)</span></div>
+            <div class="cur">    <span class="t-p">-&gt;</span>get<span class="t-p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="hdivider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result <span class="badge">1</span></div>
+          <div class="rtab">Queries <span class="badge">1</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="ibtn sm"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="progress"><i></i></div>
+        <div class="runs">
+          <span class="run cur"><svg class="ic"><use href="#i-loader"/></svg><b>#4</b><span>running</span></span>
+          <span class="run"><b>#3</b><span>20 rows</span><span>96 ms</span></span>
+          <span class="run"><b>#2</b><span>20 rows</span><span>110 ms</span></span>
+        </div>
+        <div class="rbody">
+          <div class="stale-note"><svg class="ic"><use href="#i-history"/></svg>Showing run #3 until run #4 sends output</div>
+          <div class="card stale">
+            <div class="chead"><svg class="ic"><use href="#i-down"/></svg><span class="title">Result</span><span class="sbadge">collection(20)</span><div class="spacer"></div>
+              <div class="segc"><span><svg class="ic"><use href="#i-tree"/></svg></span><span class="on"><svg class="ic"><use href="#i-table"/></svg></span></div>
+              <div class="ibtn sm"><svg class="ic"><use href="#i-search"/></svg></div>
+              <div class="ibtn sm"><svg class="ic"><use href="#i-more"/></svg></div>
+            </div>
+            <div class="tbl">
+              <table><thead><tr><th>id</th><th>status</th><th>customer_id</th><th>total</th><th>created_at</th></tr></thead>
+              <tbody data-orders="1"></tbody></table>
+              <div class="more-cols">+3 <svg class="ic"><use href="#i-right"/></svg></div>
+            </div>
+            <div class="hscroll"><i style="width:55%"></i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg prodseg"><svg class="ic"><use href="#i-server"/></svg>production</div>
+      <div class="seg right"><span>php 81 ms</span><span>SQL 4.0 ms</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ G ============ -->
+<section class="frame" id="f-G">
+  <div class="cap">
+    <div class="lbl">G</div>
+    <h2>Command palette (⇧⌘P)</h2>
+    <ul>
+      <li>Selected row uses the accent selection colour; nothing else in the palette is violet.</li>
+      <li>Secondary info sits in a right-aligned muted column instead of "·" chains.</li>
+      <li>README shortcuts are listed as aliases: ⇧⌘H / ⇧⌘S open the sidebar section with search focused, ⇧⌘C opens Manage connections, ⌘J moves focus to results.</li>
+      <li>The footer shows the prefixes and <kbd>⌘↵</kbd> new tab. ⌘↵ never confirms a production run.</li>
+    </ul>
+    <p class="ans">Answers Ic7, Ic1 (shortcut clash), Vc7</p>
+  </div>
+  <div id="winG-slot"></div>
+</section>
+
+<!-- ============ H ============ -->
+<section class="frame" id="f-H">
+  <div class="cap">
+    <div class="lbl">H</div>
+    <h2>12,000-row result, results pane focused</h2>
+    <ul>
+      <li><b>⌘J</b> moved focus into results. Only the focused pane has the ring; the editor's caret is hidden and its line highlight drops.</li>
+      <li>A note says the run returned <b>12,000 rows, showing the first 5,000</b>, and how to raise the limit.</li>
+      <li><b>/</b> focused the filter: "42 of 5,000". Matches are bold, the sort is on <code>email_verified_at</code>, and the selected row uses the accent selection (focused).</li>
+      <li>A key strip lists what works here: ↑↓ rows, ←→ columns, ⌘C copy row, [ ] cards, esc clears the filter, ⌘J back to the editor.</li>
+      <li>The table header is sticky. The first column isn't, because <code>uniform_list</code> scrolls on one axis (see NOTES).</li>
+    </ul>
+    <p class="ans">Answers Ic2, Ic8, I6</p>
+  </div>
+  <div class="win">
+    <div class="hdr" data-tabs="tradeflow:::a, shop:staging:staging:" data-ctx="folder:tradeflow;laptop:Herd;code:PHP 8.4.15" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor" style="width:400px">
+        <div class="phdr">
+          <span class="path">~/Sites/tradeflow</span>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div></div>
+          <div class="lines"><div><span class="t-cls">User</span><span class="t-p">::</span>all<span class="t-p">()</span></div></div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results focus">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result <span class="badge">1</span></div>
+          <div class="rtab">Queries <span class="badge">1</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="state"><svg class="ic ok"><use href="#i-check"/></svg>Done</div>
+          <div class="ibtn sm"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur"><b>#1</b><span>12,000 rows</span><span>1.9 s</span></span>
+        </div>
+        <div class="rbody">
+          <div class="card grow">
+            <div class="chead">
+              <svg class="ic"><use href="#i-down"/></svg><span class="title">Result</span><span class="link">line 1</span><span class="sbadge">collection(12,000)</span>
+              <span class="chip"><svg class="ic"><use href="#i-eye-off"/></svg>+2 hidden</span>
+              <div class="spacer"></div>
+              <div class="finput on" style="width:210px"><svg class="ic"><use href="#i-filter"/></svg>@acme.test<span class="caret" style="height:14px;margin-left:-6px"></span><span class="cnt">42 of 5,000</span></div>
+              <div class="segc"><span><svg class="ic"><use href="#i-tree"/></svg></span><span class="on"><svg class="ic"><use href="#i-table"/></svg>Table</span><span><svg class="ic"><use href="#i-text"/></svg></span></div>
+              <div class="ibtn sm"><svg class="ic"><use href="#i-max"/></svg></div>
+            </div>
+            <div class="tnote"><svg class="ic"><use href="#i-info"/></svg><span>Returned <b>12,000 rows</b>, showing the first 5,000.</span><span class="link">Raise the limit in Settings</span></div>
+            <div class="tbl">
+              <table><thead><tr><th>id</th><th>name</th><th>email</th><th class="sorted">email_verified_at<svg class="ic"><use href="#i-sort-down"/></svg></th><th>team_id</th><th>is_admin</th></tr></thead>
+              <tbody data-big="1"></tbody></table>
+            </div>
+            <div class="keyhints">
+              <span><kbd>↑↓</kbd>rows</span><span><kbd>←→</kbd>columns</span><span><kbd>⌘C</kbd>copy row</span><span><kbd>[ ]</kbd>cards</span><span><kbd>esc</kbd>clear</span><span><kbd>⌘J</kbd>editor</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>mysql</div>
+      <div class="seg right"><span>php 1.71 s</span><span>SQL 142 ms</span><span>96 MB</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ I ============ -->
+<section class="frame" id="f-I">
+  <div class="cap">
+    <div class="lbl">I</div>
+    <h2>Expanded result, warnings strip, Output tab</h2>
+    <ul>
+      <li><b>Expand to panel</b> replaces the card list with one card and a back chip "Results (esc)". Filter, sort and focus are kept.</li>
+      <li>Warnings and deprecations show once as an <b>amber strip</b> at the top of Result, linking to Output. The Output badge is amber too.</li>
+      <li>The Output tab (second window) lists warnings first with file links, then the stream: echo and <code>info()</code> lines in the text colour, stderr in danger.</li>
+    </ul>
+    <p class="ans">Answers Ic2, NOTES Q8, I10</p>
+  </div>
+  <div class="wins">
+  <div class="win">
+    <div class="hdr" data-tabs="shop:::a, shop:staging:staging:" data-ctx="folder:shop;container:shop-php-1;code:PHP 8.3.14" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor" style="width:440px">
+        <div class="phdr">
+          <span class="path">/var/www/html in shop-php-1</span>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div>3</div><div class="cur">4</div></div>
+          <div class="lines">
+            <div><span class="t-p">$</span>orders <span class="t-p">=</span> <span class="t-cls">Order</span><span class="t-p">::</span>with<span class="t-p">(</span><span class="t-str">'customer'</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>whereDate<span class="t-p">(</span><span class="t-str">'created_at'</span><span class="t-p">,</span> today<span class="t-p">())-&gt;</span>get<span class="t-p">();</span></div>
+            <div>echo <span class="t-str">"Processing {$orders-&gt;count()} orders\n"</span><span class="t-p">;</span></div>
+            <div class="cur"><span class="t-p">$</span>orders<span class="t-p">-&gt;</span>map<span class="t-p">-&gt;</span>recalculateTax<span class="t-p">()</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result <span class="badge">1</span></div>
+          <div class="rtab">Queries <span class="badge">3</span></div>
+          <div class="rtab">Output <span class="badge warn">5</span></div>
+          <div class="spacer"></div>
+          <div class="state"><svg class="ic ok"><use href="#i-check"/></svg>Done</div>
+          <div class="ibtn sm"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur"><b>#2</b><span>240 rows</span><span>412 ms</span></span>
+          <span class="run"><b>#1</b><span>240 rows</span><span>1.6 s cold</span></span>
+        </div>
+        <div class="rbody">
+          <div class="wstrip"><svg class="ic"><use href="#i-alert"/></svg><b style="font-weight:500">2 warnings</b><span class="m">Undefined array key "vat" in Tax.php:31</span><span class="link">View in Output</span></div>
+          <div class="back"><span class="btn secondary"><svg class="ic"><use href="#i-arrow-left"/></svg>Results<kbd>esc</kbd></span></div>
+          <div class="card grow">
+            <div class="chead">
+              <span class="title">Result</span><span class="link">line 4</span><span class="sbadge">collection(240)</span><span class="meta">App\Models\Order</span>
+              <div class="spacer"></div>
+              <div class="finput" style="width:128px"><svg class="ic"><use href="#i-filter"/></svg>Filter <kbd style="margin-left:auto">/</kbd></div>
+              <div class="segc"><span><svg class="ic"><use href="#i-tree"/></svg></span><span class="on"><svg class="ic"><use href="#i-table"/></svg>Table</span><span><svg class="ic"><use href="#i-text"/></svg></span></div>
+              <div class="ibtn sm on" title="Collapse to card list (esc)"><svg class="ic"><use href="#i-max"/></svg></div>
+            </div>
+            <div class="tbl">
+              <table><thead><tr><th>id</th><th>number</th><th>customer.name</th><th>subtotal</th><th>tax</th><th>total</th><th>paid</th></tr></thead>
+              <tbody data-orders="2"></tbody></table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 12.40.2</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>mysql</div>
+      <div class="seg right"><span>php 371 ms</span><span>SQL 22 ms</span><span>18 MB</span></div>
+    </div>
+  </div>
+  <div class="win short">
+    <div class="hdr" data-tabs="shop:::a, shop:staging:staging:" data-ctx="folder:shop;container:shop-php-1;code:PHP 8.3.14" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor" style="width:440px">
+        <div class="phdr"><span class="path">/var/www/html in shop-php-1</span><div class="spacer"></div><span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span></div>
+        <div class="code"><div class="gutter"><div>1</div><div>2</div><div>3</div><div>4</div></div><div class="lines">
+          <div><span class="t-p">$</span>orders <span class="t-p">=</span> <span class="t-cls">Order</span><span class="t-p">::</span>with<span class="t-p">(</span><span class="t-str">'customer'</span><span class="t-p">)</span></div>
+          <div>    <span class="t-p">-&gt;</span>whereDate<span class="t-p">(</span><span class="t-str">'created_at'</span><span class="t-p">,</span> today<span class="t-p">())-&gt;</span>get<span class="t-p">();</span></div>
+          <div>echo <span class="t-str">"Processing {$orders-&gt;count()} orders\n"</span><span class="t-p">;</span></div>
+          <div><span class="t-p">$</span>orders<span class="t-p">-&gt;</span>map<span class="t-p">-&gt;</span>recalculateTax<span class="t-p">()</span></div>
+        </div></div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab">Result <span class="badge">1</span></div>
+          <div class="rtab">Queries <span class="badge">3</span></div>
+          <div class="rtab a">Output <span class="badge warn">5</span></div>
+          <div class="spacer"></div>
+          <div class="finput" style="width:140px"><svg class="ic"><use href="#i-search"/></svg>Find in output</div>
+          <div class="ibtn sm" title="Copy output"><svg class="ic"><use href="#i-copy"/></svg></div>
+        </div>
+        <div class="rbody">
+          <div class="out">
+            <div class="sec">Warnings (2)</div>
+            <div class="box">
+              <div class="wl"><svg class="ic"><use href="#i-alert"/></svg><span>Warning: Undefined array key "vat"<br><span style="color:var(--muted)">raised 240 times</span></span><span class="f link">app/Services/Tax.php:31</span></div>
+              <div class="wl" style="border-bottom:0"><svg class="ic"><use href="#i-alert"/></svg><span>Deprecated: Creation of dynamic property App\Models\Order::$legacy_ref</span><span class="f link">app/Models/Order.php:88</span></div>
+            </div>
+            <div class="sec" style="padding-top:12px">Stream</div>
+            <div class="box" style="padding:4px 0">
+              <div class="sl"><span class="ts">10:51:07.112</span><span>Processing 240 orders</span></div>
+              <div class="sl"><span class="ts">10:51:07.390</span><span><span class="tag">[info]</span> tax recalculated for 240 orders</span></div>
+              <div class="sl err"><span class="ts">10:51:07.391</span><span>stderr: PHP Warning:  Undefined array key "vat" (240×)</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 12.40.2</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>mysql</div>
+      <div class="seg right"><span>php 371 ms</span><span>SQL 22 ms</span><span>18 MB</span></div>
+    </div>
+  </div>
+  </div>
+</section>
+
+<!-- ============ J ============ -->
+<section class="frame" id="f-J">
+  <div class="cap">
+    <div class="lbl">J</div>
+    <h2>Connection dropdown with SSH states</h2>
+    <ul>
+      <li>The note at the top states the rule: on a tab with code, picking another connection (or project) <b>opens a new tab</b>. ⌥-click switches this tab instead.</li>
+      <li>Connections group by kind with sentence-case labels. Env shows as the teal dot or PROD pill; local has none.</li>
+      <li>SSH states: <b>connected</b> (check), <b>connecting</b> (spinner, cancel), <b>failed</b> with the ssh stderr and Retry.</li>
+      <li>Strip below: after choosing staging-1, the new tab is active with an empty editor; the original local tab keeps its code.</li>
+    </ul>
+    <p class="ans">Answers Ic4, Ic3, I1</p>
+  </div>
+  <div class="wins">
+  <div class="win">
+    <div class="hdr" data-tabs="shop:::a, shop:prod-web-1:prod:" data-ctx="folder:shop;*laptop:Herd;code:PHP 8.4.15" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor">
+        <div class="phdr"><span class="path">~/Sites/shop</span><div class="spacer"></div><span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span></div>
+        <div class="code"><div class="gutter"><div class="cur">1</div></div><div class="lines"><div class="cur"><span class="t-cls">Order</span><span class="t-p">::</span>latest<span class="t-p">()-&gt;</span>first<span class="t-p">()</span><span class="caret"></span></div></div></div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0"><div class="rtab a">Result</div><div class="rtab">Queries</div><div class="rtab">Output</div></div>
+        <div class="quiet"><div class="t">Run with ⌘R</div></div>
+      </div>
+    </div>
+    <div class="sbar"><div class="seg">Laravel 12.40.2</div><div class="seg"><svg class="ic"><use href="#i-db"/></svg>mysql</div></div>
+    <div class="menu" style="right:150px;top:38px">
+      <div class="mnote"><svg class="ic"><use href="#i-info"/></svg>Opens in a new tab<span class="spacer"></span><kbd>⌥</kbd>switch this tab</div>
+      <div class="mg">Local</div>
+      <div class="mi cur"><svg class="ic"><use href="#i-laptop"/></svg>Herd<span class="r">~/Sites/shop<svg class="ic chk"><use href="#i-check"/></svg></span></div>
+      <div class="mg">Docker</div>
+      <div class="mi"><svg class="ic"><use href="#i-container"/></svg>shop-php-1<span class="r">running</span></div>
+      <div class="mg">SSH</div>
+      <div class="mi on"><svg class="ic"><use href="#i-server"/></svg><span class="dot staging"></span>staging-1<span class="r">connected<svg class="ic" style="color:var(--ok)"><use href="#i-check"/></svg></span></div>
+      <div class="mi"><svg class="ic"><use href="#i-server"/></svg>prod-web-1<span class="pill">PROD</span><span class="r"><svg class="ic"><use href="#i-loader"/></svg>connecting<span class="link">Cancel</span></span></div>
+      <div class="mi two"><svg class="ic"><use href="#i-server"/></svg>prod-worker-2<span class="pill">PROD</span><span class="r" style="color:var(--danger)"><svg class="ic"><use href="#i-alert-c"/></svg>failed</span>
+        <div class="err">Permission denied (publickey). <span class="btn secondary"><svg class="ic"><use href="#i-refresh"/></svg>Retry</span></div></div>
+      <div class="msep"></div>
+      <div class="mi"><svg class="ic"><use href="#i-plus"/></svg>Add connection…</div>
+      <div class="mi"><svg class="ic"><use href="#i-settings"/></svg>Manage connections…<span class="r"><kbd>⇧⌘C</kbd></span></div>
+    </div>
+  </div>
+  <div class="win strip">
+    <div class="hdr" data-tabs="shop:::, shop:staging-1:staging:a, shop:prod-web-1:prod:" data-ctx="folder:shop;server:staging-1;!PHP 8.3.14" data-worker="warming"></div>
+    <div class="body staging" style="height:48px;flex:none">
+      <div class="pane editor"><div class="phdr" style="border-bottom:0"><span class="path">deploy@staging-1:/var/www/shop/current</span><div class="spacer"></div><span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span></div></div>
+      <div class="divider"></div>
+      <div class="pane results"><div class="phdr" style="border-bottom:0;color:var(--muted)">New tab. The local "shop" tab keeps Order::latest()-&gt;first().</div></div>
+    </div>
+  </div>
+  </div>
+</section>
+
+<!-- ============ K ============ -->
+<section class="frame" id="f-K">
+  <div class="cap">
+    <div class="lbl">K</div>
+    <h2>Viewing an old run, tab states</h2>
+    <ul>
+      <li>Clicking run #3 while the editor holds newer code shows a banner: <b>"Code differs"</b> with <b>Restore code</b> and <b>Back to latest</b>.</li>
+      <li>The strip keeps <b>10 runs per tab</b>. Pinned runs (pin icon, #2) stay in the strip and persist across restarts with their results; the rest keep only their metadata.</li>
+      <li>Tab states use the close slot: <b>dirty</b> is a filled dot (laravel), <b>running</b> is a spinner (verify). Hovering either shows ×.</li>
+    </ul>
+    <p class="ans">Answers Ic5, Uc5, I-also (tab states); NOTES Q4</p>
+  </div>
+  <div class="win">
+    <div class="hdr" data-tabs="laravel:::ad, verify:::r, shop:staging:staging:" data-ctx="folder:laravel;laptop:Herd;code:PHP 8.5.12" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor">
+        <div class="phdr"><span class="path">~/Sites/laravel</span><div class="spacer"></div><span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span></div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div>3</div><div>4</div><div class="cur">5</div></div>
+          <div class="lines">
+            <div><span class="t-cls">User</span><span class="t-p">::</span>where<span class="t-p">(</span><span class="t-str">'active'</span><span class="t-p">,</span> <span class="t-kw">true</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>withCount<span class="t-p">(</span><span class="t-str">'sessions'</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>orderByDesc<span class="t-p">(</span><span class="t-str">'sessions_count'</span><span class="t-p">)</span></div>
+            <div>    <span class="t-p">-&gt;</span>take<span class="t-p">(</span><span class="t-num">5</span><span class="t-p">)</span></div>
+            <div class="cur">    <span class="t-p">-&gt;</span>get<span class="t-p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result <span class="badge">1</span></div>
+          <div class="rtab">Queries <span class="badge">1</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="state"><svg class="ic ok"><use href="#i-check"/></svg>Done</div>
+          <div class="ibtn sm"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run"><b>#5</b><span>5 rows</span><span>44 ms</span></span>
+          <span class="run"><b>#4</b><span>5 rows</span><span>47 ms</span></span>
+          <span class="run cur"><b>#3</b><span>5 rows</span><span>31 ms</span></span>
+          <span class="run"><svg class="ic"><use href="#i-pin"/></svg><b>#2</b><span>12 rows</span><span>29 ms</span></span>
+          <span class="run"><b>#1</b><span>error</span></span>
+        </div>
+        <div class="banner"><svg class="ic"><use href="#i-history"/></svg><span>Viewing run #3</span><span class="m">Code differs from the editor</span><span class="spacer"></span><span class="btn secondary"><svg class="ic"><use href="#i-undo"/></svg>Restore code</span><span class="btn ghost">Back to latest</span></div>
+        <div class="rbody">
+          <div class="card">
+            <div class="chead">
+              <svg class="ic"><use href="#i-down"/></svg><span class="title">Result</span><span class="link">line 1</span><span class="sbadge">collection(5)</span>
+              <span class="chip"><svg class="ic"><use href="#i-eye-off"/></svg>+2 hidden</span>
+              <div class="spacer"></div>
+              <div class="segc"><span><svg class="ic"><use href="#i-tree"/></svg></span><span class="on"><svg class="ic"><use href="#i-table"/></svg>Table</span><span><svg class="ic"><use href="#i-text"/></svg></span></div>
+              <div class="ibtn sm" title="Pin result"><svg class="ic"><use href="#i-pin"/></svg></div>
+            </div>
+            <div class="tbl">
+              <table><thead><tr><th>id</th><th>name</th><th>email</th><th>active</th><th>created_at</th></tr></thead>
+              <tbody data-users="id,name,email,act,ca" data-n="5"></tbody></table>
+            </div>
+          </div>
+          <div class="infoline">Run #3 code: <code style="font-family:var(--mono);color:var(--fg)">User::where('active', true)-&gt;take(5)-&gt;get()</code></div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>sqlite</div>
+      <div class="seg right"><span>php 24 ms</span><span>SQL 0.9 ms</span><span>4.1 MB</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ L ============ -->
+<section class="frame" id="f-L">
+  <div class="cap">
+    <div class="lbl">L</div>
+    <h2>Testbench package tab (Priya)</h2>
+    <ul>
+      <li>The connection segment reads <b>Testbench</b>; the project icon is a package. Versions live in the status bar only: Laravel, Testbench, the workbench database and whether migrations ran.</li>
+      <li>A line above the results confirms which <b>package providers booted</b>. A provider that fails to boot uses the error card (E) with the provider class as the title.</li>
+      <li>Objects show their class as the card meta and properties in the tree, same rules as models.</li>
+    </ul>
+    <p class="ans">Answers Uc4</p>
+  </div>
+  <div class="win">
+    <div class="hdr" data-tabs="laravel-data:::a, laravel:::" data-ctx="box:laravel-data;flask:Testbench;code:PHP 8.4.15" data-worker="ready"></div>
+    <div class="body">
+      <div class="pane editor">
+        <div class="phdr"><span class="path">~/Sites/laravel-data</span><div class="spacer"></div><span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">⌘R</span></span></div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div><div>7</div><div>8</div><div>9</div><div class="cur">10</div></div>
+          <div class="lines">
+            <div><span class="t-kw">use</span> <span class="t-cls">Spatie\LaravelData\Data</span><span class="t-p">;</span></div>
+            <div></div>
+            <div><span class="t-kw">class</span> <span class="t-cls">AlbumData</span> <span class="t-kw">extends</span> <span class="t-cls">Data</span> <span class="t-p">{</span></div>
+            <div>    <span class="t-kw">public function</span> __construct<span class="t-p">(</span></div>
+            <div>        <span class="t-kw">public string</span> <span class="t-p">$</span>title<span class="t-p">,</span></div>
+            <div>        <span class="t-kw">public</span> <span class="t-p">?</span><span class="t-kw">int</span> <span class="t-p">$</span>year<span class="t-p">,</span></div>
+            <div>    <span class="t-p">) {}</span></div>
+            <div><span class="t-p">}</span></div>
+            <div><span class="t-cls">AlbumData</span><span class="t-p">::</span>from<span class="t-p">([</span><span class="t-str">'title'</span> <span class="t-p">=&gt;</span> <span class="t-str">'Kind of Blue'</span><span class="t-p">,</span></div>
+            <div class="cur">    <span class="t-str">'year'</span> <span class="t-p">=&gt;</span> <span class="t-str">'1959'</span><span class="t-p">])</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab a">Result <span class="badge">1</span></div>
+          <div class="rtab">Queries</div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="state"><svg class="ic ok"><use href="#i-check"/></svg>Done</div>
+          <div class="ibtn sm"><svg class="ic"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs"><span class="lbl">Runs</span><span class="run cur"><b>#1</b><span>object</span><span>38 ms</span></span></div>
+        <div class="rbody">
+          <div class="infoline"><svg class="ic okc"><use href="#i-check"/></svg>Package providers booted: <code style="font-family:var(--mono);color:var(--fg)">LaravelDataServiceProvider</code></div>
+          <div class="card">
+            <div class="chead">
+              <svg class="ic"><use href="#i-down"/></svg><span class="title">Result</span><span class="link">line 9</span><span class="sbadge">object</span><span class="meta">AlbumData</span>
+              <div class="spacer"></div>
+              <div class="segc"><span class="on"><svg class="ic"><use href="#i-tree"/></svg>Tree</span><span><svg class="ic"><use href="#i-text"/></svg>Text</span></div>
+              <div class="ibtn sm"><svg class="ic"><use href="#i-copy"/></svg></div>
+              <div class="ibtn sm"><svg class="ic"><use href="#i-pin"/></svg></div>
+            </div>
+            <div class="tree">
+              <div class="row"><span class="key">title</span><span class="val vs"><i>"</i>Kind of Blue<i>"</i></span></div>
+              <div class="row"><span class="key">year</span><span class="val vn">1959</span><span style="margin-left:12px;color:var(--muted);font-family:var(--ui);font-size:12px">cast from "1959"</span></div>
+              <div class="row"><span class="key">_additional</span><span class="val">[]</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 12.40.2</div>
+      <div class="seg">Testbench 10.6.1</div>
+      <div class="seg"><svg class="ic"><use href="#i-db"/></svg>workbench sqlite :memory:</div>
+      <div class="seg"><svg class="ic okc"><use href="#i-check"/></svg>migrated</div>
+      <div class="seg right"><span>php 30 ms</span><span>2.6 MB</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ M ============ -->
+<section class="frame" id="f-M">
+  <div class="cap">
+    <div class="lbl">M</div>
+    <h2>Windows / Linux header and the ⋯ menu</h2>
+    <ul>
+      <li>No traffic lights: an app icon on the left and the OS caption buttons (minimise, maximise, close) on the right, drawn client-side. Tabs, the segmented control and the worker are unchanged.</li>
+      <li>There's no app menu on Windows or Linux, so <b>⋯</b> holds Settings, Connections, Shortcuts and Theme. It's on macOS too (A–L), for consistency.</li>
+      <li>Shortcuts show Ctrl; ⌘ in other frames maps to Ctrl. The palette button uses a search icon here, since ⌘ is a Mac glyph.</li>
+    </ul>
+    <p class="ans">Answers Ic7, Vc (GPUI risks: client-side decorations)</p>
+  </div>
+  <div class="win" style="height:330px">
+    <div class="hdr" data-tabs="laravel:::a, shop:staging:staging:, shop:prod-web-1:prod:" data-ctx="folder:laravel;laptop:Local;code:PHP 8.5.12" data-worker="ready" data-opts="win more"></div>
+    <div class="body">
+      <div class="pane editor"><div class="phdr"><span class="path">C:\code\laravel</span><div class="spacer"></div><span class="btn primary"><svg class="ic play"><use href="#i-play"/></svg>Run<span class="sc">Ctrl+R</span></span></div>
+        <div class="code"><div class="gutter"><div class="cur">1</div></div><div class="lines"><div class="cur"><span class="t-cls">User</span><span class="t-p">::</span>count<span class="t-p">()</span><span class="caret"></span></div></div></div></div>
+      <div class="divider"></div>
+      <div class="pane results"><div class="phdr" style="padding-left:0"><div class="rtab a">Result</div><div class="rtab">Queries</div><div class="rtab">Output</div></div></div>
+    </div>
+    <div class="menu" style="right:146px;top:38px;width:280px">
+      <div class="mi on"><svg class="ic"><use href="#i-settings"/></svg>Settings<span class="r"><kbd>Ctrl+,</kbd></span></div>
+      <div class="mi"><svg class="ic"><use href="#i-plug"/></svg>Connections<span class="r"><kbd>Ctrl+Shift+C</kbd></span></div>
+      <div class="mi"><svg class="ic"><use href="#i-keyboard"/></svg>Keyboard shortcuts</div>
+      <div class="mi"><svg class="ic"><use href="#i-moon"/></svg>Theme<span class="r">Dark<svg class="ic"><use href="#i-right"/></svg></span></div>
+      <div class="msep"></div>
+      <div class="mi"><svg class="ic"><use href="#i-info"/></svg>About tinker-rs</div>
+    </div>
+  </div>
+</section>
+
+<template id="palette-tpl">
+  <div class="scrim"></div>
+  <div class="palette">
+    <div class="pin-row"><svg class="ic i16"><use href="#i-search"/></svg><span>re<span class="caret" style="margin-left:1px"></span></span><span class="spacer"></span><kbd>esc</kbd></div>
+    <div class="pgrp">Commands</div>
+    <div class="pitem on"><svg class="ic"><use href="#i-play"/></svg>Run code<span class="r"><kbd>⌘R</kbd></span></div>
+    <div class="pitem"><svg class="ic"><use href="#i-play"/></svg>Run selection<span class="r"><kbd>⇧⌘R</kbd></span></div>
+    <div class="pitem"><svg class="ic"><use href="#i-history"/></svg>Re-run #2<span class="r"><span class="m">10:41</span></span></div>
+    <div class="pitem"><svg class="ic"><use href="#i-terminal"/></svg>Focus results<span class="r"><kbd>⌘J</kbd></span></div>
+    <div class="pitem"><svg class="ic"><use href="#i-eraser"/></svg>Clear results<span class="r"><kbd>⌘K</kbd></span></div>
+    <div class="pgrp">Snippets</div>
+    <div class="pitem"><svg class="ic"><use href="#i-bookmark"/></svg>Recent users<span class="r"><span class="m" style="font-family:var(--mono)">User::latest()-&gt;take(10)-&gt;get()</span></span></div>
+    <div class="pgrp">History</div>
+    <div class="pitem"><svg class="ic"><use href="#i-history"/></svg><span style="font-family:var(--mono);font-size:12px">$user-&gt;renewSubscription();</span><span class="r"><span class="m">10:44</span></span></div>
+    <div class="pgrp">Connections</div>
+    <div class="pitem"><svg class="ic"><use href="#i-server"/></svg>prod-web-1<span class="pill">PROD</span><span class="r"><span class="m">new tab</span><kbd>⌘↵</kbd></span></div>
+    <div class="pfoot">
+      <span><kbd>#</kbd>snippets</span><span><kbd>/</kbd>projects</span><span><kbd>@</kbd>connections</span><span><kbd>!</kbd>history</span>
+      <span class="spacer"></span><span><kbd>↵</kbd>open</span><span><kbd>⌘↵</kbd>new tab</span>
+    </div>
+  </div>
+</template>
+
+<template id="c2-tpl">
+  <div class="scrim"></div>
+  <div class="dialog">
+    <div class="dlg-b">
+      <div class="dlg-h">
+        <svg class="ic i16" style="color:var(--danger)"><use href="#i-alert"/></svg>
+        <div><h3>Possible writes detected</h3><p>prod-web-1 is a production connection. This confirm appears every time code that may write runs here.</p></div>
+      </div>
+      <dl class="kv">
+        <dt>Target</dt><dd>deploy@prod-web-1 (SSH)</dd>
+        <dt>Path</dt><dd>/var/www/shop/current</dd>
+        <dt>App</dt><dd>Laravel 12.40.2, PHP 8.3.14, APP_ENV production</dd>
+      </dl>
+      <div class="preview">
+        <div><span class="ln">1</span>$order = <span class="t-cls">Order</span>::find(<span class="t-num">4812</span>);</div>
+        <div class="w"><span class="ln">2</span>$order-&gt;update([<span class="t-str">'status'</span> =&gt; <span class="t-str">'paid'</span>]);</div>
+        <div><span class="ln">3</span>$order-&gt;fresh()</div>
+      </div>
+      <div class="detect bad"><svg class="ic"><use href="#i-alert-c"/></svg><span><b style="font-weight:500">update()</b> on line 2. Writes inside your own methods can't be detected.</span></div>
+      <div class="field"><label>Type <code>prod-web-1</code> to run</label><div class="input">prod-web-1<span class="caret" style="margin-left:1px"></span><svg class="ic okm"><use href="#i-check"/></svg></div></div>
+    </div>
+    <div class="dlg-f">
+      <span class="btn secondary lg">Cancel <kbd>esc</kbd></span>
+      <span class="btn danger lg"><svg class="ic play" style="fill:currentColor;stroke-width:1.5"><use href="#i-play"/></svg>Run on prod-web-1<span class="sc">⇧⌘↵</span></span>
+    </div>
+  </div>
+</template>
+
+<script>
+(function(){
+  function ic(id,cls){return '<svg class="ic'+(cls?' '+cls:'')+'"><use href="#i-'+id+'"/></svg>';}
+  var WORKER={ready:['zap','ready',''],warming:['loader','warming',''],busy:['loader','running',''],connecting:['loader','connecting',''],failed:['alert-c','worker failed','bad']};
+  function header(h){
+    var d=h.dataset,opts=(d.opts||'').split(' '),has=function(x){return opts.indexOf(x)>=0;},out='';
+    if(has('narrow'))h.classList.add('narrow');
+    out+=has('win')?'<div class="appicon">'+ic('code','i16')+'</div>':'<div class="lights"><i></i><i></i><i></i></div>';
+    if(!has('narrow'))out+='<div class="ibtn'+(has('side')?' on':'')+'" title="History and snippets ⌘B">'+ic('sidebar','i16')+'</div>';
+    out+='<div class="tabs">';
+    d.tabs.split(',').forEach(function(t){
+      var p=t.trim().split(':'),n=p[0],sub=p[1],env=p[2]||'local',f=p[3]||'';
+      if(env==='s'){env='local';}
+      var s='<div class="tab env-'+(f.indexOf('s')>=0?'staging':env)+(f.indexOf('a')>=0?' a':'')+'">';
+      if(env==='staging'||f.indexOf('s')>=0)s+='<span class="dot"></span>';
+      s+='<span>'+n+'</span>';
+      if(sub)s+='<span class="sub">'+sub+'</span>';
+      if(env==='prod')s+='<span class="pill">PROD</span>';
+      var slot=f.indexOf('r')>=0?ic('loader'):f.indexOf('d')>=0?'<span class="dirty"></span>':f.indexOf('a')>=0?ic('x'):'';
+      s+='<span class="slot">'+slot+'</span></div>';out+=s;
+    });
+    if(!has('nonew'))out+='<div class="ibtn sm" title="New tab ⌘T">'+ic('plus')+'</div>';
+    out+='</div><div class="spacer"></div>';
+    if(d.fold){out+='<div class="fchip"><b>PROD</b><span>'+d.fold+'</span>'+ic('down')+'</div>';}
+    else if(d.ctx){
+      out+='<div class="ctx">';
+      d.ctx.split(';').forEach(function(seg,i){
+        var ro=seg[0]==='!',open=seg[0]==='*';if(ro||open)seg=seg.slice(1);
+        var parts=seg.split(':'),icon=parts.length>1?parts[0]:null,label=parts.length>1?parts[1]:parts[0];
+        if(i)out+='<i class="sep"></i>';
+        out+='<span class="cs'+(ro?' ro':'')+(open?' open':'')+'">'+(icon?ic(icon):'')+label+(ro?ic('lock'):ic('down'))+'</span>';
+      });
+      out+='</div>';
+    }
+    if(d.worker){var w=WORKER[d.worker];out+='<div class="worker '+w[2]+'" title="PHP worker">'+ic(w[0],'i16')+(has('narrow')?'':'<span>'+w[1]+'</span>')+'</div>';}
+    out+='<div class="vsep"></div>';
+    if(!has('narrow'))out+='<div class="ibtn" title="Commands">'+ic(has('win')?'search':'command','i16')+'</div>';
+    out+='<div class="ibtn'+(has('more')?' on':'')+'" title="More: settings, connections, theme">'+ic('more','i16')+'</div>';
+    if(has('win'))out+='<div class="capbtns"><span><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></span><span><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></span><span><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10"/></svg></span></div>';
+    h.innerHTML=out;
+  }
+  document.querySelectorAll('.hdr[data-tabs]').forEach(header);
+
+  function u(i){return {id:i+1,name:'User '+(i+1),email:'user'+(i+1)+'@example.test',ev:i===0?'2026-12-02 10:28:53':'2026-12-02 10:28:54',ca:'2026-12-02 10:28:54',ua:'2026-12-02 10:28:54',act:'true'};}
+  document.querySelectorAll('tbody[data-users]').forEach(function(tb){
+    var cols=tb.dataset.users.split(','),n=+(tb.dataset.n||10),idle=+(tb.dataset.selidle||-1),html='';
+    for(var i=0;i<n;i++){var r=u(i);html+='<tr'+(i===idle?' class="selidle"':'')+'>';
+      cols.forEach(function(c){html+='<td class="'+(c==='id'?'idc':c==='act'?'bool':'')+'">'+r[c]+'</td>';});html+='</tr>';}
+    tb.innerHTML=html;
+  });
+  var FIRST=['Ava','Noah','Mia','Leo','Isla','Omar','Zoe','Ravi','Lena','Theo','Nina','Kai','Ruby','Finn','Maya','Ezra','Iris','Hugo'];
+  var LAST=['Price','Okafor','Lindqvist','Moreau','Tanaka','Haddad','Kowalski','Brennan','Silva','Novak','Achebe','Larsen','Duarte','Reyes','Ito','Hale','Petrov','Quinn'];
+  document.querySelectorAll('tbody[data-big]').forEach(function(tb){
+    var ids=[17,204,388,512,1043,1187,1530,2011,2266,2780,3105,3349,3902,4418,4630,4871],html='';
+    ids.forEach(function(id,i){var f=FIRST[i],l=LAST[i],d=new Date(Date.UTC(2026,11,2-i*3,9+(i%7),(i*13)%60));
+      var ds=d.toISOString().replace('T',' ').slice(0,16);
+      html+='<tr'+(i===3?' class="selrow"':'')+'><td class="idc">'+id+'</td><td>'+f+' '+l+'</td><td>'+f.toLowerCase()+'.'+l.toLowerCase()+'<mark>@acme.test</mark></td><td>'+ds+'</td><td class="num">'+(3+i%4)+'</td><td class="bool">'+(i%5===0?'true':'false')+'</td></tr>';});
+    tb.innerHTML=html;
+  });
+  document.querySelectorAll('tbody[data-orders]').forEach(function(tb){
+    var html='',v=tb.dataset.orders,st=['pending','pending','paid','pending','failed','pending'];
+    for(var i=0;i<(v==='1'?10:20);i++){
+      if(v==='1')html+='<tr><td class="idc">'+(9120-i*7)+'</td><td>'+st[i%6]+'</td><td class="num">'+(2291+i*13)+'</td><td class="num">'+(49.9+i*12.35).toFixed(2)+'</td><td>2026-12-02 '+String(10-Math.floor(i/3)).padStart(2,'0')+':'+String((47-i*4+60)%60).padStart(2,'0')+'</td></tr>';
+      else{var sub=(39+i*17.5),tax=sub*0.2;html+='<tr><td class="idc">'+(9201+i)+'</td><td>SO-'+(55120+i)+'</td><td>'+FIRST[i%18]+' '+LAST[(i+5)%18]+'</td><td class="num">'+sub.toFixed(2)+'</td><td class="num">'+tax.toFixed(2)+'</td><td class="num">'+(sub+tax).toFixed(2)+'</td><td class="bool">'+(i%3?'true':'false')+'</td></tr>';}
+    }
+    tb.innerHTML=html;
+  });
+
+  var a=document.getElementById('winA'),g=a.cloneNode(true);g.id='winG';
+  g.querySelectorAll('.tip').forEach(function(t){t.remove();});
+  g.querySelector('.caret').remove();
+  g.appendChild(document.getElementById('palette-tpl').content.cloneNode(true));
+  document.getElementById('winG-slot').replaceWith(g);
+
+  var c=document.getElementById('winC'),c2=c.cloneNode(true);c2.id='winC2';
+  c2.querySelectorAll('.scrim,.sheet').forEach(function(x){x.remove();});
+  c2.querySelector('.caret').remove();
+  var lines=c2.querySelector('.lines'),gut=c2.querySelector('.gutter');
+  lines.innerHTML='<div><span class="t-p">$</span>order <span class="t-p">=</span> <span class="t-cls">Order</span><span class="t-p">::</span>find<span class="t-p">(</span><span class="t-num">4812</span><span class="t-p">);</span></div><div><span class="t-p">$</span>order<span class="t-p">-&gt;</span>update<span class="t-p">([</span><span class="t-str">\'status\'</span> <span class="t-p">=&gt;</span> <span class="t-str">\'paid\'</span><span class="t-p">]);</span></div><div class="cur"><span class="t-p">$</span>order<span class="t-p">-&gt;</span>fresh<span class="t-p">()</span></div>';
+  c2.appendChild(document.getElementById('c2-tpl').content.cloneNode(true));
+  document.getElementById('winC2').replaceWith(c2);
+
+  var btn=document.getElementById('theme');
+  function setTheme(l){var r=document.documentElement;r.dataset.theme=l?'light':'dark';btn.querySelector('span').textContent=l?'Switch to dark':'Switch to light';btn.querySelector('use').setAttribute('href',l?'#i-moon':'#i-sun');}
+  btn.addEventListener('click',function(){setTheme(document.documentElement.dataset.theme!=='light');});
+  var qs=new URLSearchParams(location.search);
+  if(location.hash==='#light'||qs.get('theme')==='light')setTheme(true);
+  if(qs.get('f')){document.querySelector('.page-h').style.display='none';
+    document.querySelectorAll('section.frame').forEach(function(s){if(s.id!=='f-'+qs.get('f'))s.style.display='none';else s.style.marginBottom='0';});}
+  var sizes={};document.querySelectorAll('section.frame').forEach(function(s){var r=s.getBoundingClientRect();sizes[s.id]=[Math.ceil(r.width),Math.ceil(r.height)];});
+  sizes.doc=document.documentElement.scrollHeight;document.body.dataset.sizes=JSON.stringify(sizes);
+})();
+</script>
+</body>
+</html>

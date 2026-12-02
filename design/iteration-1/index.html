@@ -1,0 +1,970 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tinker-rs · iteration 1</title>
+<style>
+:root{
+  --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"Helvetica Neue",Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+  --page:#08080a; --bg:#0f1012; --surface:#15161a; --surface-2:#1a1b20; --surface-3:#25262c; --hover:#1d1e23;
+  --border:#26272e; --border-strong:#3a3b45; --row-line:#1b1c21;
+  --fg:#e7e7ea; --muted:#a0a0aa; --subtle:#888892;
+  --accent:#6d5ce8; --accent-fg:#ffffff; --accent-line:#9d8fff; --sel:rgba(109,92,232,.24);
+  --line-hl:#17181c; --popover:#1b1c21; --scrim:rgba(0,0,0,.55); --shadow:0 16px 40px rgba(0,0,0,.55);
+  --ok:#3fb950; --warn:#d29922; --danger:#f85149; --danger-fill:#c93c37;
+  --env-local:#3fb950; --env-staging:#d29922; --env-prod:#f85149;
+  --val-str:#9ad48a; --val-num:#f2a65a; --val-bool:#7cb7ff; --val-null:#a0a0aa;
+  --syn-kw:#e59bd7; --syn-class:#e8c07a; --syn-fn:#7cb7ff; --syn-var:#e7e7ea;
+}
+:root[data-theme="light"]{
+  --page:#e4e4ea; --bg:#ffffff; --surface:#f6f6f8; --surface-2:#f1f1f4; --surface-3:#e6e6eb; --hover:#f2f2f6;
+  --border:#dfdfe5; --border-strong:#c4c4cc; --row-line:#efeff3;
+  --fg:#1b1b1f; --muted:#5c5c66; --subtle:#6c6c76;
+  --accent:#5b4bdb; --accent-fg:#ffffff; --accent-line:#5b4bdb; --sel:rgba(91,75,219,.14);
+  --line-hl:#f5f5fa; --popover:#ffffff; --scrim:rgba(20,20,30,.32); --shadow:0 16px 40px rgba(0,0,0,.18);
+  --ok:#1a7f37; --warn:#9a6700; --danger:#cf222e; --danger-fill:#cf222e;
+  --env-local:#1a7f37; --env-staging:#9a6700; --env-prod:#cf222e;
+  --val-str:#1a7f37; --val-num:#b35900; --val-bool:#0b5cad; --val-null:#5c5c66;
+  --syn-kw:#a3307e; --syn-class:#8a5a00; --syn-fn:#0b5cad; --syn-var:#1b1b1f;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 var(--ui);background:var(--page);color:var(--fg);padding:24px;-webkit-font-smoothing:antialiased}
+.page-h{display:flex;align-items:center;gap:16px;margin:0 0 24px;max-width:1512px}
+.page-h h1{font-size:18px;font-weight:600}
+.page-h p{color:var(--muted)}
+#theme{margin-left:auto;height:28px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 12px var(--ui);display:flex;gap:6px;align-items:center;cursor:pointer}
+.frame{display:flex;gap:32px;align-items:flex-start;margin-bottom:48px}
+.cap{width:280px;flex:none;padding-top:4px}
+.cap .lbl{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--surface-3);font-weight:600;margin-bottom:8px}
+.cap h2{font-size:15px;font-weight:600;margin-bottom:8px}
+.cap ul{padding-left:16px;color:var(--muted);font-size:12px}
+.cap li{margin-bottom:4px}
+.cap b{color:var(--fg);font-weight:500}
+
+/* icons */
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.s{width:14px;height:14px}.ic.xs{width:12px;height:12px}.ic.l{width:24px;height:24px;stroke-width:1.75}
+
+/* window */
+.win{width:1200px;height:790px;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border-strong);border-radius:10px;overflow:hidden;position:relative;box-shadow:var(--shadow);flex:none}
+.win.narrow{width:520px;height:900px}
+.hdr{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding-right:8px;background:var(--surface);border-bottom:1px solid var(--border)}
+.lights{width:78px;flex:none;display:flex;gap:8px;padding-left:16px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.tabs{display:flex;gap:4px;align-items:center;min-width:0}
+.tab{height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border-radius:6px;color:var(--muted);white-space:nowrap;position:relative}
+.tab .sub{color:var(--muted);font-weight:400}
+.tab.active{background:var(--surface-3);color:var(--fg);font-weight:500}
+.tab.active::after{content:"";position:absolute;left:8px;right:8px;bottom:-6px;height:2px;background:var(--accent-line);border-radius:1px}
+.tab .close{width:16px;height:16px;display:grid;place-items:center;color:var(--muted);visibility:hidden}
+.tab.active .close{visibility:visible}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--env,var(--muted));flex:none}
+.env-local{--env:var(--env-local)}.env-staging{--env:var(--env-staging)}.env-prod{--env:var(--env-prod)}
+.pill{font:600 10px/16px var(--ui);letter-spacing:.04em;padding:0 5px;border-radius:4px;color:var(--env);background:color-mix(in srgb,var(--env) 15%,transparent);text-transform:uppercase}
+.spacer{flex:1}
+.sel{height:28px;display:flex;align-items:center;gap:6px;padding:0 6px 0 8px;border:1px solid var(--border);border-radius:6px;color:var(--fg);background:var(--bg);white-space:nowrap;font-size:12px}
+.sel .ic{color:var(--muted)}
+.sel.env-prod{border-color:color-mix(in srgb,var(--env-prod) 55%,var(--border))}
+.sel.env-prod>.ic:first-child{color:var(--env-prod)}
+.ibtn{width:28px;height:28px;display:grid;place-items:center;border-radius:6px;color:var(--muted);flex:none;position:relative}
+.ibtn.sm{width:24px;height:24px}
+.ibtn.on{background:var(--surface-3);color:var(--fg)}
+.vsep{width:1px;height:16px;background:var(--border);flex:none}
+.worker{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+.worker .dot{background:var(--ok)}
+
+.body{flex:1;display:flex;min-height:0;position:relative}
+.body.prod::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--env-prod);z-index:2}
+.pane{display:flex;flex-direction:column;min-width:0;position:relative}
+.editor{width:520px;flex:none}
+.results{flex:1}
+.divider{width:1px;background:var(--border);position:relative;flex:none}
+.divider::after{content:"";position:absolute;left:-2px;top:50%;width:5px;height:32px;margin-top:-16px;border-radius:3px;background:var(--border-strong)}
+.hdivider{height:1px;background:var(--border);position:relative;flex:none}
+.hdivider::after{content:"";position:absolute;top:-2px;left:50%;height:5px;width:32px;margin-left:-16px;border-radius:3px;background:var(--border-strong)}
+.phdr{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--border);background:var(--bg);font-size:12px;white-space:nowrap}
+.target{display:flex;align-items:center;gap:6px;color:var(--muted);min-width:0;overflow:hidden}
+.target .ic{color:var(--env,var(--muted))}
+.target b{color:var(--fg);font-weight:500}
+.target.env-prod b{color:var(--env-prod)}
+.btn{height:24px;display:inline-flex;align-items:center;gap:6px;padding:0 8px;border-radius:6px;font:500 12px var(--ui);border:1px solid transparent;white-space:nowrap;color:var(--fg)}
+.btn.primary{background:var(--accent);color:var(--accent-fg)}
+.btn.primary .ic{fill:currentColor;stroke-width:1.5}
+.btn.primary kbd{background:rgba(0,0,0,.22);border-color:transparent;color:#fff}
+.btn.danger{background:var(--danger-fill);color:#fff}
+.btn.danger kbd{background:rgba(0,0,0,.22);border-color:transparent;color:#fff}
+.btn.danger-outline{border-color:var(--danger);color:var(--danger)}
+.btn.secondary{background:var(--surface-3);border-color:var(--border)}
+.btn.ghost{color:var(--muted)}
+.btn.lg{height:32px;padding:0 12px;font-size:13px}
+kbd{font:11px/16px var(--mono);padding:0 4px;border-radius:4px;background:var(--surface-3);color:var(--muted);border:1px solid var(--border)}
+
+/* editor */
+.code{flex:1;display:flex;font:13px/20px var(--mono);padding-top:8px;overflow:hidden;min-height:0}
+.gutter{width:44px;flex:none;text-align:right;padding-right:4px;color:var(--subtle)}
+.gutter div{height:20px;position:relative}
+.gutter .cur{color:var(--fg)}
+.gutter .err::before{content:"";position:absolute;left:8px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--danger)}
+.lines{flex:1;min-width:0}
+.lines div{height:20px;padding-left:12px;white-space:pre}
+.lines .cur{background:var(--line-hl)}
+.squig{text-decoration:underline wavy var(--danger);text-underline-offset:3px}
+.caret{display:inline-block;width:2px;height:16px;background:var(--accent-line);vertical-align:-3px}
+.k{color:var(--syn-kw)}.c{color:var(--syn-class)}.f{color:var(--syn-fn)}.s{color:var(--val-str)}.n{color:var(--val-num)}.v{color:var(--syn-var)}.p{color:var(--muted)}.cm{color:var(--subtle);font-style:italic}
+
+/* results */
+.rtab{height:32px;display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--muted);position:relative;font-size:13px}
+.rtab.active{color:var(--fg);font-weight:500}
+.rtab.active::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--accent-line)}
+.badge{font:500 11px/16px var(--ui);padding:0 5px;border-radius:8px;background:var(--surface-3);color:var(--muted);min-width:18px;text-align:center}
+.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.badge.err{background:color-mix(in srgb,var(--danger) 18%,transparent);color:var(--danger)}
+.status{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.status .ok{color:var(--ok)}.status .bad{color:var(--danger)}
+.runs{height:32px;flex:none;display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--border);background:var(--surface);white-space:nowrap;overflow:hidden}
+.runs .lbl{font-size:11px;color:var(--muted);margin-right:4px}
+.run{height:22px;padding:0 8px;border-radius:4px;display:flex;gap:6px;align-items:center;font:11px var(--mono);color:var(--muted);border:1px solid transparent}
+.run .dot{width:6px;height:6px;background:var(--ok)}
+.run.bad .dot{background:var(--danger)}
+.run.cur{border-color:var(--accent-line);color:var(--fg);background:var(--bg)}
+.rbody{flex:1;overflow:hidden;padding:8px;display:flex;flex-direction:column;gap:8px;background:var(--bg);min-height:0}
+.card{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--bg);flex:none;position:relative}
+.chead{height:28px;display:flex;align-items:center;gap:8px;padding:0 4px 0 8px;background:var(--surface-2);border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap}
+.card.collapsed .chead{border-bottom:0}
+.chead .title{font-weight:500}
+.chead .meta{color:var(--muted)}
+.chead .ic{color:var(--muted)}
+.link{color:var(--muted);text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:2px}
+.sbadge{font:500 11px/16px var(--ui);border:1px solid var(--border-strong);border-radius:4px;padding:0 5px;color:var(--muted);white-space:nowrap}
+.segc{display:flex;border:1px solid var(--border);border-radius:5px;overflow:hidden;height:22px;flex:none}
+.segc span{padding:0 6px;display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+.segc span+span{border-left:1px solid var(--border)}
+.segc .on{background:var(--surface-3);color:var(--fg)}
+.segc .on .ic{color:var(--fg)}
+.finput{height:22px;display:flex;align-items:center;gap:6px;padding:0 6px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--muted);font-size:11px;width:150px}
+
+.tree{padding:6px 0;font:12px/22px var(--mono)}
+.row{display:flex;padding:0 8px 0 12px;height:22px;align-items:center;position:relative;white-space:nowrap}
+.row .key{width:150px;color:var(--muted);flex:none;overflow:hidden;text-overflow:ellipsis}
+.row .val{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row.ind{padding-left:30px}
+.row.hover{background:var(--hover)}
+.row .acts{margin-left:auto;display:flex;gap:2px;padding-left:8px}
+.vs{color:var(--val-str)}.vn{color:var(--val-num)}.vb{color:var(--val-bool)}.vnull{color:var(--val-null);font-style:italic}
+.cls{font-weight:600;color:var(--fg)}
+
+.tip{position:absolute;background:var(--popover);border:1px solid var(--border-strong);border-radius:6px;padding:4px 8px;font:12px/18px var(--ui);box-shadow:var(--shadow);white-space:nowrap;z-index:5;color:var(--fg)}
+.tip .m{color:var(--muted)}
+
+.tbl{overflow:hidden;position:relative}
+table{border-collapse:separate;border-spacing:0;font:12px var(--mono);white-space:nowrap}
+th{position:sticky;top:0;background:var(--surface);font:500 12px var(--ui);color:var(--muted);text-align:left;height:28px;padding:0 12px;border-bottom:1px solid var(--border)}
+th .ic{vertical-align:-2px;margin-left:2px}
+td{height:26px;padding:0 12px;border-bottom:1px solid var(--row-line);color:var(--fg)}
+td.trunc{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+td:first-child,th:first-child{position:sticky;left:0;border-right:1px solid var(--border);background:var(--surface)}
+td:first-child{color:var(--val-num);background:var(--bg)}
+tr.hover td{background:var(--hover)}
+td.cellsel{background:var(--sel)!important;box-shadow:inset 0 0 0 1px var(--accent-line)}
+.hscroll{height:12px;position:relative;border-top:1px solid var(--border);background:var(--surface)}
+.hscroll i{position:absolute;left:46px;top:3px;height:6px;width:48%;border-radius:3px;background:var(--border-strong)}
+.more-cols{position:absolute;right:0;top:0;height:28px;display:flex;align-items:center;gap:4px;padding:0 8px;font-size:11px;color:var(--muted);background:var(--surface);border-left:1px solid var(--border);border-bottom:1px solid var(--border)}
+
+.sbar{height:24px;flex:none;display:flex;align-items:center;padding:0 4px;border-top:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--muted);white-space:nowrap}
+.seg{padding:0 8px;display:flex;align-items:center;gap:6px;height:100%}
+.seg+.seg{border-left:1px solid var(--border)}
+.seg.right{margin-left:auto;font:11px var(--mono)}
+.seg.prodseg{background:color-mix(in srgb,var(--env-prod) 16%,transparent);color:var(--env-prod);font-weight:600}
+
+/* queries */
+.qsum{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);white-space:nowrap;padding:0 4px}
+.qsum b{color:var(--fg);font-weight:500}
+.qlist{border:1px solid var(--border);border-radius:6px;overflow:hidden;flex:none}
+.q{display:flex;align-items:flex-start;gap:8px;padding:6px 8px 6px 10px;border-bottom:1px solid var(--row-line);font:12px/18px var(--mono);position:relative}
+.q:last-child{border-bottom:0}
+.q .idx{width:24px;color:var(--subtle);flex:none;text-align:right}
+.q .sql{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word}
+.q .ln{flex:none;color:var(--muted);font-family:var(--ui);font-size:11px}
+.q .t{flex:none;width:60px;text-align:right;color:var(--muted)}
+.q.slow::before,.q.grp::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--warn)}
+.q.slow .t{color:var(--warn);font-weight:600}
+.q.grp{background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.q.child{padding-left:42px;color:var(--muted);background:var(--surface);font-size:11px;padding-top:3px;padding-bottom:3px}
+.q.child .sql{color:var(--muted)}
+.kw{color:var(--syn-kw)}.bind{color:var(--val-num)}
+.hint{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;font-size:12px;color:var(--fg);background:var(--surface);border-top:1px solid var(--border)}
+.hint .ic{color:var(--warn);margin-top:1px}
+
+/* overlays */
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:10}
+.dialog{position:absolute;z-index:11;left:50%;top:96px;width:480px;margin-left:-240px;background:var(--popover);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.dlg-b{padding:16px}
+.dlg-h{display:flex;gap:12px;align-items:flex-start;margin-bottom:16px}
+.dlg-h .ico{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--env-prod);background:color-mix(in srgb,var(--env-prod) 16%,transparent);flex:none}
+.dlg-h h3{font-size:15px;font-weight:600;margin-bottom:2px}
+.dlg-h p{color:var(--muted);font-size:12px}
+.kv{display:grid;grid-template-columns:72px 1fr;gap:4px 12px;font-size:12px;margin-bottom:12px}
+.kv dt{color:var(--muted)}
+.kv dd{font-family:var(--mono)}
+.preview{border:1px solid var(--border);border-radius:6px;font:12px/20px var(--mono);padding:4px 0;background:var(--bg);margin-bottom:8px}
+.preview div{padding:0 10px;white-space:pre}
+.preview .w{background:color-mix(in srgb,var(--warn) 14%,transparent);box-shadow:inset 3px 0 0 var(--warn)}
+.preview .ln{color:var(--subtle);display:inline-block;width:20px}
+.warnline{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--warn);margin-bottom:16px}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.field label code{font-family:var(--mono);color:var(--fg)}
+.input{height:32px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--accent-line);border-radius:6px;background:var(--bg);font:13px var(--mono);box-shadow:0 0 0 3px var(--sel)}
+.check{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);margin-top:12px}
+.check i{width:14px;height:14px;border:1px solid var(--border-strong);border-radius:3px;display:block}
+.dlg-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--border);background:var(--surface)}
+
+.palette{position:absolute;z-index:11;left:50%;top:72px;width:580px;margin-left:-290px;background:var(--popover);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.pin-row{height:44px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--border);font-size:14px}
+.pin-row .ic{color:var(--muted)}
+.pgrp{font-size:11px;font-weight:500;color:var(--muted);padding:8px 14px 4px}
+.pitem{height:32px;display:flex;align-items:center;gap:10px;padding:0 14px;margin:0 6px;border-radius:6px;font-size:13px}
+.pitem .ic{color:var(--muted)}
+.pitem .m{color:var(--muted);font-size:12px}
+.pitem kbd{margin-left:auto}
+.pitem.on{background:var(--sel)}
+.pitem.on .ic{color:var(--fg)}
+.pfoot{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px solid var(--border);background:var(--surface);font-size:11px;color:var(--muted);margin-top:6px}
+.pfoot span{display:flex;gap:4px;align-items:center}
+
+/* sidebar */
+.side{width:240px;flex:none;display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--border)}
+.side .sh{height:32px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.side .search{margin:8px;height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--muted);font-size:12px}
+.hi{padding:6px 12px;display:flex;flex-direction:column;gap:2px;border-radius:6px;margin:0 4px}
+.hi .l1{font:12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hi .l2{display:flex;gap:6px;align-items:center;font-size:11px;color:var(--muted)}
+.hi .l2 .dot{width:6px;height:6px}
+.hi.on{background:var(--surface-3)}
+.sn{height:28px;display:flex;align-items:center;gap:8px;padding:0 12px;margin:0 4px;font-size:12px;border-radius:6px}
+.sn .ic{color:var(--muted)}
+.sn .m{margin-left:auto;font-size:11px;color:var(--muted)}
+
+/* error */
+.ecard{border:1px solid var(--border);border-radius:6px;overflow:hidden;box-shadow:inset 3px 0 0 var(--danger);flex:none}
+.ecard .chead{background:color-mix(in srgb,var(--danger) 10%,var(--surface-2))}
+.ecard .chead .ic.e{color:var(--danger)}
+.emsg{padding:12px 12px 8px 16px;font:14px/20px var(--mono)}
+.eloc{padding:0 12px 12px 16px;display:flex;gap:8px;align-items:center;font-size:12px}
+.excerpt{margin:0 12px 12px 16px;border:1px solid var(--border);border-radius:6px;font:12px/20px var(--mono);padding:4px 0;background:var(--surface)}
+.excerpt div{white-space:pre;padding-right:8px}
+.excerpt .ln{display:inline-block;width:36px;text-align:right;padding-right:12px;color:var(--subtle)}
+.excerpt .hit{background:color-mix(in srgb,var(--danger) 16%,transparent);box-shadow:inset 3px 0 0 var(--danger)}
+.excerpt .hit .ln{color:var(--fg)}
+.fr-h{display:flex;align-items:center;gap:8px;padding:8px 12px 4px 16px;font-size:11px;color:var(--muted);border-top:1px solid var(--border)}
+.fr-h b{text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+.fr{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 16px;font:12px var(--mono);white-space:nowrap}
+.fr .no{width:20px;color:var(--subtle)}
+.fr .fn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fr .file{margin-left:auto;color:var(--muted)}
+.fr.on{background:var(--sel)}
+.fr.vendor{color:var(--muted);font-family:var(--ui);font-size:12px}
+.fr.vendor .ic{color:var(--muted)}
+
+/* empty / first-run */
+.empty{flex:1;display:flex;justify-content:center;padding-top:72px;overflow:hidden}
+.empty-in{width:560px}
+.empty h2{font-size:20px;font-weight:600;margin-bottom:4px}
+.empty .lead{color:var(--muted);margin-bottom:24px}
+.plist{border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:16px;background:var(--bg)}
+.prow{height:44px;display:flex;align-items:center;gap:12px;padding:0 12px;border-bottom:1px solid var(--row-line)}
+.prow:last-child{border-bottom:0}
+.prow .ico{width:28px;height:28px;border-radius:6px;background:var(--surface-3);display:grid;place-items:center;color:var(--muted);flex:none}
+.prow .nm{font-weight:500}
+.prow .m{color:var(--muted);font-size:12px}
+.prow .r{margin-left:auto;display:flex;gap:8px;align-items:center;color:var(--muted);font-size:12px}
+.prow.on{background:var(--sel);box-shadow:inset 2px 0 0 var(--accent-line)}
+.pgl{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:10px 12px 6px;background:var(--surface);border-bottom:1px solid var(--row-line)}
+.keys{display:flex;gap:16px;color:var(--muted);font-size:12px;margin-top:24px}
+.keys span{display:flex;gap:6px;align-items:center}
+.quiet{flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:var(--muted);font-size:12px;text-align:center}
+.quiet .t{color:var(--fg);font-size:13px;font-weight:500}
+.try{display:flex;flex-direction:column;gap:4px;margin-top:8px;width:280px}
+.try div{height:28px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--border);border-radius:6px;color:var(--fg);font:12px var(--mono)}
+.try div .ic{color:var(--muted)}
+.progress{height:2px;flex:none;background:var(--surface-3);position:relative;overflow:hidden}
+.progress i{position:absolute;left:22%;width:30%;top:0;bottom:0;background:var(--accent-line)}
+.stale{opacity:.5}
+.stale-note{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);padding:0 4px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 4 20 12 7 20 7 4"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.2 10H20a2 2 0 0 1 1.9 2.5l-1.5 6a2 2 0 0 1-2 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.7.9l.8 1.2a2 2 0 0 0 1.7.9H18a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 3h6M10 3v6l-3 4v3h10v-3l-3-4V3"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M12 3v18"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 24 24"><path d="M21 12h-8M21 6H8M21 18h-8M3 6v4a2 2 0 0 0 2 2h3M3 10v6a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M15 12H3M17 18H3M21 6H3"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3a2.4 2.4 0 0 1 0-3.4l9.6-9.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 21M22 21H7M5 11l9 9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.3 2.6a1 1 0 0 1-.9 1.4H3.6a1 1 0 0 1-.9-1.4L4 16"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.7 9a1 1 0 0 1-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 0 1 1.6 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-xcircle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 12l-2 2 2 2M14 16l2-2-2-2"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M10 2v7.5L4.5 19A2 2 0 0 0 6.2 22h11.6a2 2 0 0 0 1.7-3L14 9.5V2M8.5 2h7M7 16h10"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.5V19l4 2v-8.5z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 15h8"/></symbol>
+</svg>
+
+<div class="page-h">
+  <h1>tinker-rs · main window, iteration 1</h1>
+  <p>Mockups for GPUI / gpui-kit 0.12. Seven frames. Dark is the default theme.</p>
+  <button id="theme" type="button"><svg class="ic s"><use href="#i-moon"/></svg><span>Switch to light</span></button>
+</div>
+
+<!-- ============ A ============ -->
+<section class="frame">
+  <div class="cap">
+    <div class="lbl">A</div>
+    <h2>Main window, local project, after a run</h2>
+    <ul>
+      <li><b>One 40 px header.</b> The tabs sit next to the traffic lights. Project, connection and PHP switchers are on the right, then the worker dot and the palette.</li>
+      <li><b>Run</b> is at the top right of the editor and is the only filled accent control. The text beside it names the target.</li>
+      <li><b>Result tabs</b> have count badges. Timing and warm/cold appear once, at the right.</li>
+      <li><b>Run strip</b> lists this tab's last runs. Click one to show it again.</li>
+      <li><b>Cards</b> have a header strip and one Tree / Table / Text control each. Values are coloured by type, and only structural types get a badge.</li>
+      <li>The <b>table</b> has a sticky header and id column, a horizontal scrollbar and a "+4 columns" hint. A selected cell can be copied.</li>
+      <li>Hovering a row shows copy actions; the tooltip gives the value's path.</li>
+    </ul>
+  </div>
+  <div class="win" id="winA">
+    <div class="hdr">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="ibtn" title="History &amp; snippets ⌘B"><svg class="ic"><use href="#i-sidebar"/></svg></div>
+      <div class="tabs">
+        <div class="tab active env-local"><span class="dot"></span>laravel <span class="sub">local</span><span class="close"><svg class="ic xs"><use href="#i-x"/></svg></span></div>
+        <div class="tab env-staging"><span class="dot"></span>shop <span class="sub">staging</span><span class="close"></span></div>
+        <div class="tab env-prod"><span class="dot"></span>shop <span class="sub">prod-web-1</span><span class="pill">prod</span><span class="close"></span></div>
+        <div class="ibtn sm"><svg class="ic s"><use href="#i-plus"/></svg></div>
+      </div>
+      <div class="spacer"></div>
+      <div class="sel"><svg class="ic s"><use href="#i-folder"/></svg>laravel<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel env-local"><span class="dot"></span>Local · Herd<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel"><svg class="ic s"><use href="#i-code"/></svg>PHP 8.5.12<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="worker" title="Next run is ready"><span class="dot"></span>Ready</div>
+      <div class="vsep"></div>
+      <div class="ibtn" title="Commands ⇧⌘P"><svg class="ic"><use href="#i-command"/></svg></div>
+    </div>
+    <div class="body">
+      <div class="pane editor">
+        <div class="phdr">
+          <div class="target env-local"><svg class="ic s"><use href="#i-laptop"/></svg><b>Local</b>~/Sites/laravel</div>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic xs"><use href="#i-play"/></svg>Run<kbd>⌘R</kbd></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div class="cur">2</div></div>
+          <div class="lines">
+            <div><span class="f">dump</span><span class="p">(</span><span class="c">User</span><span class="p">::</span><span class="f">first</span><span class="p">());</span></div>
+            <div class="cur"><span class="c">User</span><span class="p">::</span><span class="f">all</span><span class="p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab active">Result <span class="badge">2</span></div>
+          <div class="rtab">Queries <span class="badge">2</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="status"><svg class="ic s ok"><use href="#i-check"/></svg>Done · 72 ms · warm</div>
+          <div class="ibtn sm" title="Clear ⌘K"><svg class="ic s"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur"><span class="dot"></span>#3 10:42:18 · 72 ms</span>
+          <span class="run"><span class="dot"></span>#2 10:41:02 · 81 ms</span>
+          <span class="run"><span class="dot"></span>#1 10:39:47 · 1.4 s cold</span>
+        </div>
+        <div class="rbody">
+          <div class="card">
+            <div class="chead">
+              <svg class="ic s"><use href="#i-down"/></svg><span class="title">dump</span><span class="link">line 1</span><span class="sbadge">model</span><span class="meta">App\Models\User #1169</span>
+              <div class="spacer"></div>
+              <div class="segc"><span class="on"><svg class="ic xs"><use href="#i-tree"/></svg>Tree</span><span><svg class="ic xs"><use href="#i-text"/></svg>Text</span></div>
+              <div class="ibtn sm"><svg class="ic s"><use href="#i-copy"/></svg></div>
+              <div class="ibtn sm"><svg class="ic s"><use href="#i-pin"/></svg></div>
+            </div>
+            <div class="tree">
+              <div class="row"><span class="key">id</span><span class="val vn">1</span></div>
+              <div class="row"><span class="key">name</span><span class="val vs">"User 1"</span></div>
+              <div class="row hover"><span class="key">email</span><span class="val vs">"user1@example.test"</span>
+                <span class="acts"><span class="ibtn sm on"><svg class="ic s"><use href="#i-copy"/></svg></span><span class="ibtn sm"><svg class="ic s"><use href="#i-more"/></svg></span></span>
+                <div class="tip" style="right:8px;top:26px">Copy value <span class="m">· ⌥ copy path</span> <span style="font-family:var(--mono)">User::first()-&gt;email</span></div>
+              </div>
+              <div class="row"><span class="key">email_verified_at</span><span class="val vs">"2026-12-02 10:28:53"</span></div>
+              <div class="row"><span class="key">password</span><span class="val vs">"$2y$12$WoOfOqN30kyn2nvzgx962eZEJR84EqvshpZwlaQm1iLkF8R0aXyGe"</span></div>
+              <div class="row"><span class="key">remember_token</span><span class="val vs">"rGzb7l2RBh"</span></div>
+              <div class="row"><span class="key">created_at</span><span class="val vs">"2026-12-02 10:28:54"</span></div>
+              <div class="row"><span class="key">updated_at</span><span class="val vs">"2026-12-02 10:28:54"</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="chead">
+              <svg class="ic s"><use href="#i-down"/></svg><span class="title">Result</span><span class="link">line 2</span><span class="sbadge">collection(10)</span><span class="meta">App\Models\User</span>
+              <div class="spacer"></div>
+              <div class="finput"><svg class="ic xs"><use href="#i-filter"/></svg>Filter rows <kbd style="margin-left:auto">/</kbd></div>
+              <div class="segc"><span><svg class="ic xs"><use href="#i-tree"/></svg>Tree</span><span class="on"><svg class="ic xs"><use href="#i-table"/></svg>Table</span><span><svg class="ic xs"><use href="#i-text"/></svg>Text</span></div>
+              <div class="ibtn sm" title="Copy as CSV"><svg class="ic s"><use href="#i-copy"/></svg></div>
+              <div class="ibtn sm" title="Fill the result panel"><svg class="ic s"><use href="#i-max"/></svg></div>
+            </div>
+            <div class="tbl">
+              <table><thead><tr><th>id <svg class="ic xs"><use href="#i-sort"/></svg></th><th>name</th><th>email</th><th>email_verified_at</th><th>password</th><th>remember_token</th><th>created_at</th><th>updated_at</th></tr></thead>
+              <tbody data-users="id,name,email,ev,pw,rt,ca,ua" data-hover="2" data-sel="2:2"></tbody></table>
+              <div class="more-cols">+4 columns <svg class="ic xs"><use href="#i-right"/></svg></div>
+            </div>
+            <div class="hscroll"><i></i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg">APP_ENV local</div>
+      <div class="seg"><svg class="ic xs"><use href="#i-db"/></svg>sqlite</div>
+      <div class="seg right">58 ms php · 72 ms total · 8.2 ms SQL · 4.8 MB</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ B ============ -->
+<section class="frame">
+  <div class="cap">
+    <div class="lbl">B</div>
+    <h2>Queries tab: grouped repeats, N+1 and a slow query</h2>
+    <ul>
+      <li>The Queries badge turns <b>amber</b> when there is a repeat or a slow query, so a problem shows even while the Result tab is open.</li>
+      <li>The summary line gives the count, total time, slowest query and repeated shapes.</li>
+      <li>Identical SQL shapes are <b>grouped</b> (×10) with an <b>N+1</b> flag, the editor line that ran them and their total time. Expanding a group lists each set of bindings.</li>
+      <li>A query over the slow threshold (Settings, default 5 ms) gets an amber edge and bold time.</li>
+      <li>A one-line hint under the group suggests the fix.</li>
+    </ul>
+  </div>
+  <div class="win">
+    <div class="hdr">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-sidebar"/></svg></div>
+      <div class="tabs">
+        <div class="tab active env-local"><span class="dot"></span>laravel <span class="sub">local</span><span class="close"><svg class="ic xs"><use href="#i-x"/></svg></span></div>
+        <div class="tab env-staging"><span class="dot"></span>shop <span class="sub">staging</span><span class="close"></span></div>
+        <div class="tab env-prod"><span class="dot"></span>shop <span class="sub">prod-web-1</span><span class="pill">prod</span><span class="close"></span></div>
+        <div class="ibtn sm"><svg class="ic s"><use href="#i-plus"/></svg></div>
+      </div>
+      <div class="spacer"></div>
+      <div class="sel"><svg class="ic s"><use href="#i-folder"/></svg>laravel<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel env-local"><span class="dot"></span>Local · Herd<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel"><svg class="ic s"><use href="#i-code"/></svg>PHP 8.5.12<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="worker"><span class="dot"></span>Ready</div>
+      <div class="vsep"></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-command"/></svg></div>
+    </div>
+    <div class="body">
+      <div class="pane editor" style="width:470px">
+        <div class="phdr">
+          <div class="target env-local"><svg class="ic s"><use href="#i-laptop"/></svg><b>Local</b>~/Sites/laravel</div>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic xs"><use href="#i-play"/></svg>Run<kbd>⌘R</kbd></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div>3</div><div>4</div><div class="cur">5</div><div>6</div><div>7</div></div>
+          <div class="lines">
+            <div><span class="f">dump</span><span class="p">(</span><span class="c">User</span><span class="p">::</span><span class="f">first</span><span class="p">());</span></div>
+            <div><span class="c">User</span><span class="p">::</span><span class="f">all</span><span class="p">()</span></div>
+            <div>    <span class="p">-&gt;</span><span class="f">map</span><span class="p">(</span><span class="k">fn</span> <span class="p">(</span><span class="v">$user</span><span class="p">)</span> <span class="p">=&gt; [</span></div>
+            <div>        <span class="s">'name'</span> <span class="p">=&gt;</span> <span class="v">$user</span><span class="p">-&gt;</span>name<span class="p">,</span></div>
+            <div class="cur">        <span class="s">'sessions'</span> <span class="p">=&gt;</span> <span class="c">DB</span><span class="p">::</span><span class="f">table</span><span class="p">(</span><span class="s">'sessions'</span><span class="p">)</span></div>
+            <div>            <span class="p">-&gt;</span><span class="f">where</span><span class="p">(</span><span class="s">'user_id'</span><span class="p">,</span> <span class="v">$user</span><span class="p">-&gt;</span>id<span class="p">)-&gt;</span><span class="f">count</span><span class="p">(),</span></div>
+            <div>    <span class="p">])</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab">Result <span class="badge">2</span></div>
+          <div class="rtab active">Queries <span class="badge warn">12 · N+1</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="status"><svg class="ic s ok"><use href="#i-check"/></svg>Done · 84 ms · warm</div>
+          <div class="ibtn sm"><svg class="ic s"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur"><span class="dot"></span>#4 10:45:31 · 84 ms</span>
+          <span class="run"><span class="dot"></span>#3 10:42:18 · 72 ms</span>
+          <span class="run"><span class="dot"></span>#2 10:41:02 · 81 ms</span>
+        </div>
+        <div class="rbody">
+          <div class="qsum">
+            <b>12 queries</b> · 9.8 ms total · slowest <span style="color:var(--warn)">6.4 ms</span> · <span style="color:var(--warn)">1 repeated shape</span>
+            <div class="spacer"></div>
+            <div class="segc"><span class="on"><svg class="ic xs"><use href="#i-layers"/></svg>Grouped</span><span>In order</span></div>
+            <div class="finput" style="width:130px"><svg class="ic xs"><use href="#i-search"/></svg>Filter SQL</div>
+          </div>
+          <div class="qlist">
+            <div class="q slow"><span class="idx">1</span><span class="sql"><span class="kw">select</span> * <span class="kw">from</span> "users" <span class="kw">limit</span> <span class="bind">1</span></span><span class="badge warn">slow</span><span class="ln link">line 1</span><span class="t">6.40 ms</span></div>
+            <div class="q"><span class="idx">2</span><span class="sql"><span class="kw">select</span> * <span class="kw">from</span> "users"</span><span class="ln link">line 2</span><span class="t">0.42 ms</span></div>
+            <div class="q grp"><span class="idx"><svg class="ic xs" style="color:var(--muted)"><use href="#i-down"/></svg></span><span class="sql"><span class="kw">select count</span>(*) <span class="kw">as</span> aggregate <span class="kw">from</span> "sessions" <span class="kw">where</span> "user_id" = <span class="bind">?</span></span><span class="badge warn">×10</span><span class="badge warn">N+1</span><span class="ln link">line 5</span><span class="t">2.96 ms</span></div>
+            <div class="q child"><span class="idx">3</span><span class="sql">user_id = <span class="bind">1</span></span><span class="t">0.34 ms</span></div>
+            <div class="q child"><span class="idx">4</span><span class="sql">user_id = <span class="bind">2</span></span><span class="t">0.29 ms</span></div>
+            <div class="q child"><span class="idx">5</span><span class="sql">user_id = <span class="bind">3</span></span><span class="t">0.30 ms</span></div>
+            <div class="q child"><span class="idx">6</span><span class="sql">user_id = <span class="bind">4</span></span><span class="t">0.28 ms</span></div>
+            <div class="q child"><span class="idx"></span><span class="sql" style="font-family:var(--ui)">Show 6 more</span><span class="t"></span></div>
+            <div class="hint"><svg class="ic s"><use href="#i-alert"/></svg><span>The same query ran 10 times from line 5, once per user. One query with <code style="font-family:var(--mono);white-space:nowrap">whereIn('user_id', …)-&gt;groupBy('user_id')</code> returns the same counts.</span></div>
+          </div>
+          <div class="qsum" style="margin-top:4px"><svg class="ic xs"><use href="#i-copy"/></svg>Hover a query to copy it with bindings filled in, or to open the line that ran it.</div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg">APP_ENV local</div>
+      <div class="seg"><svg class="ic xs"><use href="#i-db"/></svg>sqlite</div>
+      <div class="seg right">66 ms php · 84 ms total · 9.8 ms SQL · 5.1 MB</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ C ============ -->
+<section class="frame">
+  <div class="cap">
+    <div class="lbl">C</div>
+    <h2>Production SSH tab: environment colour and first-run confirm</h2>
+    <ul>
+      <li>The connection's <b>environment</b> (local, staging or production) sets the tab dot and pill, a 2 px edge across the top of both panes, the connection switcher's outline and a status-bar segment.</li>
+      <li>Run says <b>"Run on prod-web-1"</b>. The target line shows the user, host and path in red.</li>
+      <li>The first <kbd>⌘R</kbd> in each session opens this dialog. It lists the target, path and app versions and previews the code. Lines that write to the database are flagged.</li>
+      <li>For production you have to type the host name. "Don't ask again" lasts only until the tab closes.</li>
+      <li>The confirm button is the only red filled button in the app. Stop is an outlined danger button.</li>
+    </ul>
+  </div>
+  <div class="win">
+    <div class="hdr">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-sidebar"/></svg></div>
+      <div class="tabs">
+        <div class="tab env-local"><span class="dot"></span>laravel <span class="sub">local</span><span class="close"></span></div>
+        <div class="tab env-staging"><span class="dot"></span>shop <span class="sub">staging</span><span class="close"></span></div>
+        <div class="tab active env-prod"><span class="dot"></span>shop <span class="sub">prod-web-1</span><span class="pill">prod</span><span class="close"><svg class="ic xs"><use href="#i-x"/></svg></span></div>
+        <div class="ibtn sm"><svg class="ic s"><use href="#i-plus"/></svg></div>
+      </div>
+      <div class="spacer"></div>
+      <div class="sel"><svg class="ic s"><use href="#i-folder"/></svg>shop<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel env-prod"><svg class="ic s"><use href="#i-server"/></svg>prod-web-1 · SSH<span class="pill">prod</span><svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel"><svg class="ic s"><use href="#i-code"/></svg>PHP 8.3.14<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="worker"><span class="dot"></span>Ready</div>
+      <div class="vsep"></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-command"/></svg></div>
+    </div>
+    <div class="body prod">
+      <div class="pane editor">
+        <div class="phdr">
+          <div class="target env-prod"><svg class="ic s"><use href="#i-server"/></svg><b>deploy@prod-web-1</b>/var/www/shop/current</div>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic xs"><use href="#i-play"/></svg>Run on prod-web-1<kbd>⌘R</kbd></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div>2</div><div class="cur">3</div></div>
+          <div class="lines">
+            <div><span class="v">$order</span> <span class="p">=</span> <span class="c">Order</span><span class="p">::</span><span class="f">find</span><span class="p">(</span><span class="n">4812</span><span class="p">);</span></div>
+            <div><span class="v">$order</span><span class="p">-&gt;</span><span class="f">update</span><span class="p">([</span><span class="s">'status'</span> <span class="p">=&gt;</span> <span class="s">'paid'</span><span class="p">]);</span></div>
+            <div class="cur"><span class="v">$order</span><span class="p">-&gt;</span><span class="f">fresh</span><span class="p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab active">Result</div>
+          <div class="rtab">Queries</div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+        </div>
+        <div class="quiet">
+          <svg class="ic l"><use href="#i-shield"/></svg>
+          <div class="t">No runs on prod-web-1 yet</div>
+          <div>The first run in each session asks you to confirm.</div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg prodseg"><svg class="ic xs"><use href="#i-shield"/></svg>PRODUCTION · ssh deploy@prod-web-1</div>
+      <div class="seg">Laravel 12.40.2</div>
+      <div class="seg">APP_ENV production</div>
+      <div class="seg"><svg class="ic xs"><use href="#i-db"/></svg>mysql</div>
+      <div class="seg right">Connected · 38 ms latency</div>
+    </div>
+    <div class="scrim"></div>
+    <div class="dialog">
+      <div class="dlg-b">
+        <div class="dlg-h">
+          <div class="ico"><svg class="ic"><use href="#i-shield"/></svg></div>
+          <div><h3>Run on production?</h3><p>This is the first run in this tab, and prod-web-1 is marked Production.</p></div>
+        </div>
+        <dl class="kv">
+          <dt>Target</dt><dd>deploy@prod-web-1 (SSH)</dd>
+          <dt>Path</dt><dd>/var/www/shop/current</dd>
+          <dt>App</dt><dd>Laravel 12.40.2 · PHP 8.3.14 · production</dd>
+        </dl>
+        <div class="preview">
+          <div><span class="ln">1</span><span class="v">$order</span> = <span class="c">Order</span>::<span class="f">find</span>(<span class="n">4812</span>);</div>
+          <div class="w"><span class="ln">2</span><span class="v">$order</span>-&gt;<span class="f">update</span>([<span class="s">'status'</span> =&gt; <span class="s">'paid'</span>]);</div>
+          <div><span class="ln">3</span><span class="v">$order</span>-&gt;<span class="f">fresh</span>()</div>
+        </div>
+        <div class="warnline"><svg class="ic s"><use href="#i-alert"/></svg>Line 2 writes to the database (update).</div>
+        <div class="field"><label>Type <code>prod-web-1</code> to confirm</label><div class="input">prod-web-1<span class="caret" style="margin-left:1px"></span></div></div>
+        <div class="check"><i></i>Don't ask again in this tab</div>
+      </div>
+      <div class="dlg-f">
+        <span class="btn secondary lg">Cancel <kbd>esc</kbd></span>
+        <span class="btn danger lg"><svg class="ic xs" style="fill:currentColor;stroke-width:1.5"><use href="#i-play"/></svg>Run on prod-web-1 <kbd>⌘↵</kbd></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ D ============ -->
+<section class="frame">
+  <div class="cap">
+    <div class="lbl">D</div>
+    <h2>First run / no project open</h2>
+    <ul>
+      <li>There's no unexplained "laravel" tab and no empty editor. The window asks one question: which project?</li>
+      <li>The <b>Sandbox</b> (plain PHP) is first. Below it are Laravel and Testbench projects found in Herd's parked folders, with their framework and PHP versions. One click (or ↑↓ ↵) boots one.</li>
+      <li>Open folder and Add connection are secondary buttons. The three shortcuts that matter are listed underneath.</li>
+      <li>The header keeps only the project switcher until there is a project to describe.</li>
+    </ul>
+  </div>
+  <div class="win">
+    <div class="hdr">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-sidebar"/></svg></div>
+      <div class="tabs">
+        <div class="tab active">New tab<span class="close"><svg class="ic xs"><use href="#i-x"/></svg></span></div>
+        <div class="ibtn sm"><svg class="ic s"><use href="#i-plus"/></svg></div>
+      </div>
+      <div class="spacer"></div>
+      <div class="sel"><svg class="ic s"><use href="#i-folder"/></svg>Open project<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="vsep"></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-command"/></svg></div>
+    </div>
+    <div class="empty">
+      <div class="empty-in">
+        <h2>Open a project</h2>
+        <p class="lead">Pick a project to boot, or try something in the plain PHP sandbox.</p>
+        <div class="plist">
+          <div class="prow on"><div class="ico"><svg class="ic s"><use href="#i-flask"/></svg></div><div><div class="nm">Sandbox</div><div class="m">Plain PHP 8.5.12, no project</div></div><div class="r"><kbd>↵</kbd></div></div>
+          <div class="pgl">Found in ~/Sites (Herd)</div>
+          <div class="prow"><div class="ico"><svg class="ic s"><use href="#i-folder"/></svg></div><div><div class="nm">tradeflow</div><div class="m">~/Sites/tradeflow</div></div><div class="r">Laravel 13 · PHP 8.4</div></div>
+          <div class="prow"><div class="ico"><svg class="ic s"><use href="#i-folder"/></svg></div><div><div class="nm">verify</div><div class="m">~/Sites/verify</div></div><div class="r">Laravel 13 · PHP 8.5</div></div>
+          <div class="prow"><div class="ico"><svg class="ic s"><use href="#i-folder"/></svg></div><div><div class="nm">quizable</div><div class="m">~/Sites/quizable</div></div><div class="r">Laravel 12 · PHP 8.4</div></div>
+          <div class="prow"><div class="ico"><svg class="ic s"><use href="#i-box"/></svg></div><div><div class="nm">laravel-data</div><div class="m">~/Sites/laravel-data</div></div><div class="r">Package · Testbench</div></div>
+          <div class="prow" style="height:36px"><div class="m" style="padding-left:40px">Show 51 more</div><div class="r"><kbd>/</kbd> to search</div></div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <span class="btn secondary lg"><svg class="ic s"><use href="#i-folder-open"/></svg>Open folder…<kbd>⌘O</kbd></span>
+          <span class="btn ghost lg"><svg class="ic s"><use href="#i-server"/></svg>Add a Docker or SSH connection</span>
+        </div>
+        <div class="keys">
+          <span><kbd>⌘R</kbd>Run</span>
+          <span><kbd>⇧⌘P</kbd>Commands</span>
+          <span><kbd>⌘B</kbd>History &amp; snippets</span>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">No project</div>
+      <div class="seg right">PHP 8.5.12 · Herd</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ E ============ -->
+<section class="frame">
+  <div class="cap">
+    <div class="lbl">E</div>
+    <h2>Error card, sidebar open, pinned result</h2>
+    <ul>
+      <li>The error card uses a 3 px danger bar on the left instead of a full red border. It shows the class, the message and a short code excerpt from the failing line.</li>
+      <li><b>App frames</b> are listed and each one opens your editor. <b>Vendor frames</b> fold into one row.</li>
+      <li>The editor marks the line in your code that led to the error (gutter dot and squiggle).</li>
+      <li>A <b>pinned</b> result from an earlier run stays above new runs as a single line, for before/after checks.</li>
+      <li>The <b>sidebar</b> (<kbd>⌘B</kbd>) holds History and Snippets in one edge-to-edge column. History entries show the env dot, so a production run in the list looks different.</li>
+    </ul>
+  </div>
+  <div class="win">
+    <div class="hdr">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="ibtn on"><svg class="ic"><use href="#i-sidebar"/></svg></div>
+      <div class="tabs">
+        <div class="tab active env-local"><span class="dot"></span>laravel <span class="sub">local</span><span class="close"><svg class="ic xs"><use href="#i-x"/></svg></span></div>
+        <div class="tab env-prod"><span class="dot"></span>shop <span class="sub">prod-web-1</span><span class="pill">prod</span><span class="close"></span></div>
+        <div class="ibtn sm"><svg class="ic s"><use href="#i-plus"/></svg></div>
+      </div>
+      <div class="spacer"></div>
+      <div class="sel"><svg class="ic s"><use href="#i-folder"/></svg>laravel<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel env-local"><span class="dot"></span>Local · Herd<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="sel"><svg class="ic s"><use href="#i-code"/></svg>PHP 8.5.12<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="worker"><span class="dot" style="background:var(--warn)"></span>Preparing…</div>
+      <div class="vsep"></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-command"/></svg></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <div class="search"><svg class="ic xs"><use href="#i-search"/></svg>Search history and snippets</div>
+        <div class="sh"><svg class="ic xs"><use href="#i-down"/></svg>History<span class="spacer"></span><span style="font-weight:400;text-transform:none">this project</span></div>
+        <div class="hi on"><div class="l1">$user = User::find(3); $user-&gt;renewSu…</div><div class="l2"><span class="dot" style="background:var(--danger)"></span>now · error · local</div></div>
+        <div class="hi"><div class="l1">User::count()</div><div class="l2"><span class="dot" style="background:var(--ok)"></span>10:43 · 18 ms · local <svg class="ic xs"><use href="#i-pin"/></svg></div></div>
+        <div class="hi"><div class="l1">dump(User::first()); User::all()</div><div class="l2"><span class="dot" style="background:var(--ok)"></span>10:42 · 72 ms · local</div></div>
+        <div class="hi"><div class="l1">User::where('email', 'user4@exampl…</div><div class="l2"><span class="dot" style="background:var(--ok)"></span>10:20 · 31 ms · local</div></div>
+        <div class="hi"><div class="l1">$order = Order::find(4812); $order-&gt;…</div><div class="l2 env-prod"><span class="dot"></span>Yesterday · <span style="color:var(--env-prod)">prod-web-1</span></div></div>
+        <div class="sh" style="margin-top:8px"><svg class="ic xs"><use href="#i-down"/></svg>Snippets<span class="spacer"></span><span style="font-weight:400;text-transform:none">6</span></div>
+        <div class="sn"><svg class="ic s"><use href="#i-bookmark"/></svg>Recent users<span class="m">project</span></div>
+        <div class="sn"><svg class="ic s"><use href="#i-bookmark"/></svg>User by email<span class="m">project</span></div>
+        <div class="sn"><svg class="ic s"><use href="#i-bookmark"/></svg>Failed jobs, last 24 h<span class="m">global</span></div>
+        <div class="sn"><svg class="ic s"><use href="#i-bookmark"/></svg>Route list<span class="m">global</span></div>
+      </div>
+      <div class="pane editor" style="width:380px">
+        <div class="phdr">
+          <div class="target env-local"><svg class="ic s"><use href="#i-laptop"/></svg><b>Local</b>~/Sites/laravel</div>
+          <div class="spacer"></div>
+          <span class="btn primary"><svg class="ic xs"><use href="#i-play"/></svg>Run<kbd>⌘R</kbd></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div class="err cur">2</div></div>
+          <div class="lines">
+            <div><span class="v">$user</span> <span class="p">=</span> <span class="c">User</span><span class="p">::</span><span class="f">find</span><span class="p">(</span><span class="n">3</span><span class="p">);</span></div>
+            <div class="cur"><span class="squig"><span class="v">$user</span><span class="p">-&gt;</span><span class="f">renewSubscription</span><span class="p">()</span></span><span class="p">;</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab active">Result <span class="badge err">1</span></div>
+          <div class="rtab">Queries <span class="badge">2</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="status"><svg class="ic s bad"><use href="#i-xcircle"/></svg>Error · 64 ms</div>
+          <div class="ibtn sm"><svg class="ic s"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="runs">
+          <span class="lbl">Runs</span>
+          <span class="run cur bad"><span class="dot"></span>#6 10:44:09 · error</span>
+          <span class="run"><span class="dot"></span>#5 10:43:12 · 18 ms</span>
+          <span class="run"><span class="dot"></span>#4 10:42:18 · 72 ms</span>
+        </div>
+        <div class="rbody">
+          <div class="card collapsed">
+            <div class="chead">
+              <svg class="ic s" style="color:var(--fg)"><use href="#i-pin"/></svg><span class="title">Pinned</span><span class="meta">run #5 · User::count()</span>
+              <div class="spacer"></div>
+              <span style="font-family:var(--mono);color:var(--val-num)">10</span>
+              <div class="ibtn sm"><svg class="ic s"><use href="#i-x"/></svg></div>
+            </div>
+          </div>
+          <div class="ecard">
+            <div class="chead">
+              <svg class="ic s e"><use href="#i-xcircle"/></svg><span class="title" style="font-family:var(--mono)">Error</span><span class="meta">thrown in app code</span>
+              <div class="spacer"></div>
+              <div class="ibtn sm" title="Copy error and trace"><svg class="ic s"><use href="#i-copy"/></svg></div>
+            </div>
+            <div class="emsg">Call to a member function renew() on null</div>
+            <div class="eloc"><span class="link" style="font-family:var(--mono)">app/Services/BillingService.php:41</span><span class="btn ghost" style="height:22px"><svg class="ic xs"><use href="#i-ext"/></svg>Open in PhpStorm</span></div>
+            <div class="excerpt">
+              <div><span class="ln">39</span>    <span class="k">public function</span> <span class="f">renew</span>(<span class="c">User</span> <span class="v">$user</span>): <span class="c">Subscription</span></div>
+              <div><span class="ln">40</span>    {</div>
+              <div class="hit"><span class="ln">41</span>        <span class="k">return</span> <span class="v">$user</span>-&gt;subscription-&gt;<span class="f">renew</span>(<span class="f">now</span>()-&gt;<span class="f">addMonth</span>());</div>
+              <div><span class="ln">42</span>    }</div>
+            </div>
+            <div class="fr-h"><b>Stack</b><span>3 app frames</span><span class="spacer"></span><span class="segc"><span class="on">App</span><span>All</span></span></div>
+            <div class="fr on"><span class="no">0</span><span class="fn">App\Services\BillingService-&gt;renew()</span><span class="file link">BillingService.php:41</span><svg class="ic xs" style="color:var(--muted)"><use href="#i-ext"/></svg></div>
+            <div class="fr"><span class="no">1</span><span class="fn">App\Models\User-&gt;renewSubscription()</span><span class="file link">User.php:58</span><svg class="ic xs" style="color:var(--muted)"><use href="#i-ext"/></svg></div>
+            <div class="fr"><span class="no">2</span><span class="fn">your code</span><span class="file link">editor line 2</span><svg class="ic xs" style="color:var(--muted)"><use href="#i-code"/></svg></div>
+            <div class="fr vendor"><span class="no"></span><svg class="ic xs"><use href="#i-right"/></svg>9 vendor frames (runner, framework boot)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45.0</div>
+      <div class="seg">APP_ENV local</div>
+      <div class="seg"><svg class="ic xs"><use href="#i-db"/></svg>sqlite</div>
+      <div class="seg right">51 ms php · 64 ms total · 1.1 ms SQL · 4.2 MB</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ F ============ -->
+<section class="frame">
+  <div class="cap">
+    <div class="lbl">F</div>
+    <h2>Narrow window, stacked (520 px), mid-run</h2>
+    <ul>
+      <li>Below about <b>900 px</b> the editor goes above the results, with a draggable horizontal divider. The split is saved per tab.</li>
+      <li>The header folds the three switchers into one target chip (project, connection and env dot) that opens a popover with all three. Other tabs fold into a "+1" menu.</li>
+      <li>Shown <b>while running</b>: Run becomes an outlined danger <b>Stop ⌘.</b> with the elapsed time next to it. A 2 px progress line runs under the results header. Run #3's results stay on screen, dimmed, until run #4 sends its first output, so the panel doesn't flicker.</li>
+      <li>The runs strip folds into a run dropdown in the results header.</li>
+      <li>A dump card collapses to a one-line summary. The table keeps the id column sticky and scrolls sideways, with a "+5 columns" hint.</li>
+      <li>The status bar keeps only the run metrics.</li>
+    </ul>
+  </div>
+  <div class="win narrow" style="height:760px">
+    <div class="hdr">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="tabs">
+        <div class="tab active env-local"><span class="dot"></span>laravel<span class="close"><svg class="ic xs"><use href="#i-x"/></svg></span></div>
+        <div class="sel" style="height:24px;padding:0 6px;color:var(--muted)">+1<svg class="ic xs"><use href="#i-down"/></svg></div>
+      </div>
+      <div class="spacer"></div>
+      <div class="sel env-local"><span class="dot"></span>laravel · Local<svg class="ic xs"><use href="#i-down"/></svg></div>
+      <div class="worker" title="Worker busy"><span class="dot" style="background:var(--warn)"></span></div>
+      <div class="ibtn"><svg class="ic"><use href="#i-command"/></svg></div>
+    </div>
+    <div class="body" style="flex-direction:column">
+      <div class="pane" style="height:200px;flex:none">
+        <div class="phdr">
+          <div class="target env-local"><svg class="ic s"><use href="#i-laptop"/></svg><b>Local</b>~/Sites/laravel</div>
+          <div class="spacer"></div>
+          <span class="status" style="font-family:var(--mono);font-size:11px">1.2 s</span><span class="btn danger-outline"><svg class="ic xs"><use href="#i-square"/></svg>Stop<kbd>⌘.</kbd></span>
+        </div>
+        <div class="code">
+          <div class="gutter"><div>1</div><div class="cur">2</div></div>
+          <div class="lines">
+            <div><span class="f">dump</span><span class="p">(</span><span class="c">User</span><span class="p">::</span><span class="f">first</span><span class="p">());</span></div>
+            <div class="cur"><span class="c">User</span><span class="p">::</span><span class="f">all</span><span class="p">()</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="hdivider"></div>
+      <div class="pane results">
+        <div class="phdr" style="padding-left:0">
+          <div class="rtab active">Result <span class="badge">2</span></div>
+          <div class="rtab">Queries <span class="badge">2</span></div>
+          <div class="rtab">Output</div>
+          <div class="spacer"></div>
+          <div class="sel" style="height:22px;font-size:11px"><span class="dot" style="width:6px;height:6px;background:var(--accent-line)"></span>#4 running<svg class="ic xs"><use href="#i-down"/></svg></div>
+          <div class="ibtn sm"><svg class="ic s"><use href="#i-eraser"/></svg></div>
+        </div>
+        <div class="progress"><i></i></div>
+        <div class="rbody">
+          <div class="stale-note"><svg class="ic xs"><use href="#i-history"/></svg>Showing run #3 until run #4 sends output</div>
+          <div class="card collapsed stale">
+            <div class="chead"><svg class="ic s"><use href="#i-right"/></svg><span class="title">dump</span><span class="link">line 1</span><span class="sbadge">model</span><span class="meta">App\Models\User #1169 · 8 attrs</span><div class="spacer"></div><div class="ibtn sm"><svg class="ic s"><use href="#i-copy"/></svg></div></div>
+          </div>
+          <div class="card stale">
+            <div class="chead"><svg class="ic s"><use href="#i-down"/></svg><span class="title">Result</span><span class="link">line 2</span><span class="sbadge">collection(10)</span><div class="spacer"></div>
+              <div class="segc"><span><svg class="ic xs"><use href="#i-tree"/></svg></span><span class="on"><svg class="ic xs"><use href="#i-table"/></svg></span><span><svg class="ic xs"><use href="#i-text"/></svg></span></div>
+              <div class="ibtn sm"><svg class="ic s"><use href="#i-search"/></svg></div>
+              <div class="ibtn sm"><svg class="ic s"><use href="#i-more"/></svg></div>
+            </div>
+            <div class="tbl">
+              <table><thead><tr><th>id</th><th>name</th><th>email</th><th>email_verified_at</th><th>password</th><th>remember_token</th></tr></thead>
+              <tbody data-users="id,name,email,ev,pw,rt"></tbody></table>
+              <div class="more-cols">+5 <svg class="ic xs"><use href="#i-right"/></svg></div>
+            </div>
+            <div class="hscroll"><i style="width:30%"></i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sbar">
+      <div class="seg">Laravel 13.45</div>
+      <div class="seg right">72 ms · 8.2 ms SQL · 4.8 MB</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ G ============ -->
+<section class="frame">
+  <div class="cap">
+    <div class="lbl">G</div>
+    <h2>Command palette (⇧⌘P)</h2>
+    <ul>
+      <li>A 580 px popover 72 px from the top. The scrim is a flat colour with no blur.</li>
+      <li>Results are grouped. The selected row uses the accent selection colour, and every command shows its shortcut.</li>
+      <li>The footer shows the prefixes as chips (<b># / @ !</b>) and <kbd>⌘↵</kbd> for a new tab, so people can find them without the README.</li>
+      <li>The palette and the sidebar/dropdowns read the same lists, so nothing is reachable from only one of them.</li>
+    </ul>
+  </div>
+  <div id="winG-slot"></div>
+</section>
+
+<template id="palette-tpl">
+  <div class="scrim"></div>
+  <div class="palette">
+    <div class="pin-row"><svg class="ic"><use href="#i-search"/></svg><span>re<span class="caret" style="margin-left:1px"></span></span><span class="spacer"></span><kbd>esc</kbd></div>
+    <div class="pgrp">Commands</div>
+    <div class="pitem on"><svg class="ic s"><use href="#i-play"/></svg>Run code<kbd>⌘R</kbd></div>
+    <div class="pitem"><svg class="ic s"><use href="#i-play"/></svg>Run selection<kbd>⇧⌘R</kbd></div>
+    <div class="pitem"><svg class="ic s"><use href="#i-history"/></svg>Re-run #2 <span class="m">· 10:41:02</span></div>
+    <div class="pitem"><svg class="ic s"><use href="#i-eraser"/></svg>Clear results<kbd>⌘K</kbd></div>
+    <div class="pgrp">Snippets</div>
+    <div class="pitem"><svg class="ic s"><use href="#i-bookmark"/></svg>Recent users <span class="m">· User::latest()-&gt;take(10)-&gt;get()</span></div>
+    <div class="pgrp">History</div>
+    <div class="pitem"><svg class="ic s"><use href="#i-history"/></svg><span style="font-family:var(--mono);font-size:12px">$user-&gt;renewSubscription();</span><span class="m">· 10:44</span></div>
+    <div class="pgrp">Connections</div>
+    <div class="pitem env-prod"><svg class="ic s"><use href="#i-server"/></svg>prod-web-1 <span class="pill">prod</span><span class="m">· open in new tab</span><kbd>⌘↵</kbd></div>
+    <div class="pfoot">
+      <span><kbd>#</kbd>snippets</span><span><kbd>/</kbd>projects</span><span><kbd>@</kbd>connections</span><span><kbd>!</kbd>history</span>
+      <span class="spacer"></span><span><kbd>↵</kbd>open</span><span><kbd>⌘↵</kbd>new tab</span>
+    </div>
+  </div>
+</template>
+
+<script>
+(function(){
+  var HASH='$2y$12$WoOfOqN30kyn2nvzgx962eZEJR84EqvshpZwlaQm1iLkF8R0aXyGe';
+  var TOK=['rGzb7l2RBh','Q8mXv0LpTe','a9KdW2sNcY','Zt4hUe7RqB','mP1oLx9VdF','Hc6yJ3wTnK','uE5rB8qZsA','Wn2kG7pXcM','dY9fT4vLhR','Kq3sN6bJxE'];
+  function user(i){return {id:i+1,name:'User '+(i+1),email:'user'+(i+1)+'@example.test',ev:i===0?'2026-12-02 10:28:53':'2026-12-02 10:28:54',pw:HASH,rt:TOK[i],ca:'2026-12-02 10:28:54',ua:'2026-12-02 10:28:54'};}
+  function fill(tb){
+    var cols=tb.dataset.users.split(','),hover=+(tb.dataset.hover||-1),sel=(tb.dataset.sel||'').split(':').map(Number),html='';
+    for(var i=0;i<10;i++){var u=user(i);html+='<tr'+(i===hover?' class="hover"':'')+'>';
+      cols.forEach(function(c,j){var cls=c==='pw'?'trunc':'';if(sel.length===2&&sel[0]===i&&sel[1]===j)cls+=' cellsel';html+='<td class="'+cls+'">'+u[c]+'</td>';});
+      html+='</tr>';}
+    tb.innerHTML=html;
+  }
+  document.querySelectorAll('tbody[data-users]').forEach(fill);
+  var a=document.getElementById('winA'),g=a.cloneNode(true);g.id='winG';
+  g.querySelectorAll('.tip').forEach(function(t){t.remove();});
+  g.appendChild(document.getElementById('palette-tpl').content.cloneNode(true));
+  document.getElementById('winG-slot').replaceWith(g);
+  var btn=document.getElementById('theme');
+  btn.addEventListener('click',function(){var r=document.documentElement,l=r.dataset.theme!=='light';r.dataset.theme=l?'light':'dark';btn.lastChild.textContent=l?'Switch to dark':'Switch to light';});
+  if(location.hash==='#light'){btn.click();}
+})();
+</script>
+</body>
+</html>

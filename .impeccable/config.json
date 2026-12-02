@@ -1,0 +1,18 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/iteration-1/index.html",
+          "design/iteration-2/index.html"
+        ],
+        "createdAt": "2026-12-02T16:17:58.469Z",
+        "reason": "Agent: fixed-height bars (pane headers, status bar, run strip, palette rows) centre text via height+align-items; detector misreads zero vertical padding as flush. Verified in rendered frames."
+      }
+    ]
+  }
+}
