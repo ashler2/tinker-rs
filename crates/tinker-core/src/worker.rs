@@ -205,11 +205,17 @@ impl Worker {
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
-            while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
-                if tx
-                    .send(protocol::parse_line(&String::from_utf8_lossy(&buf)))
-                    .is_err()
+            loop {
+                let read = reader.read_until(b'\n', &mut buf);
+                // A failed read can still have appended part of a line; pass it on.
+                if !buf.is_empty()
+                    && tx
+                        .send(protocol::parse_line(&String::from_utf8_lossy(&buf)))
+                        .is_err()
                 {
+                    break;
+                }
+                if !matches!(read, Ok(n) if n > 0) {
                     break;
                 }
                 buf.clear();
