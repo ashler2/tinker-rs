@@ -541,7 +541,6 @@ fn closing_stdin_before_run_exits_quietly() {
     let ready = worker.wait_ready(TIMEOUT).unwrap();
     assert_eq!(ready.driver, "bare");
     assert!(ready.framework.is_none());
-    assert!(ready.database.is_none());
     drop(worker);
 }
 
@@ -586,9 +585,6 @@ fn laravel_boots_and_counts_users() {
     let framework = ready.framework.unwrap();
     assert_eq!(framework.name, "Laravel");
     assert!(!framework.version.is_empty());
-    let database = ready.database.unwrap();
-    assert_eq!(database.driver, "sqlite");
-    assert_eq!(database.name.as_deref(), Some("database.sqlite"));
     assert_eq!(out.result(), Some(&int(10)));
 }
 
@@ -726,4 +722,151 @@ fn short_class_names_leave_plain_php_alone() {
         return;
     };
     assert_eq!(out.result(), Some(&Node::Bool { v: false }));
+}
+
+fn keys(items: &[tinker_core::protocol::Item]) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| match &item.k {
+            Key::Str(k) => k.clone(),
+            Key::Int(i) => i.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn laravel_hidden_attributes_are_kept_apart() {
+    let Some(out) = laravel("User::first()") else {
+        return;
+    };
+    let Some(Node::Model {
+        attributes, hidden, ..
+    }) = out.result()
+    else {
+        panic!("{out:?}");
+    };
+    let attributes = keys(attributes);
+    assert!(attributes.contains(&"email".into()), "{attributes:?}");
+    assert!(!attributes.contains(&"password".into()), "{attributes:?}");
+    assert!(!attributes.contains(&"remember_token".into()));
+    assert_eq!(keys(hidden), ["password", "remember_token"]);
+
+    let out = laravel("User::first()->makeVisible('password')").unwrap();
+    let Some(Node::Model {
+        attributes, hidden, ..
+    }) = out.result()
+    else {
+        panic!("{out:?}");
+    };
+    assert!(keys(attributes).contains(&"password".into()));
+    assert_eq!(keys(hidden), ["remember_token"]);
+}
+
+#[test]
+fn laravel_tables_omit_hidden_columns() {
+    let Some(out) = laravel("User::all()") else {
+        return;
+    };
+    let items = out.result().unwrap().items().unwrap();
+    let table = items.table.as_ref().unwrap();
+    assert!(table.columns.contains(&"email".into()), "{table:?}");
+    assert!(!table.columns.contains(&"password".into()), "{table:?}");
+    assert_eq!(table.hidden, ["password", "remember_token"]);
+}
+
+#[test]
+fn laravel_log_messages_are_events() {
+    let Some(out) =
+        laravel("Log::info('x');\nlogger()->warning('y');\nLog::channel('single')->error('z')")
+    else {
+        return;
+    };
+    let logs: Vec<_> = out
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Log {
+                level,
+                message,
+                channel,
+                line,
+            } => Some((level.as_str(), message.as_str(), channel.as_deref(), *line)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        logs,
+        [
+            ("info", "x", Some("stack"), Some(1)),
+            ("warning", "y", Some("stack"), Some(2)),
+            ("error", "z", Some("single"), Some(3)),
+        ]
+    );
+}
+
+fn testbench_fixture() -> Option<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fixtures/testbench");
+    if dir.join("vendor/autoload.php").exists() {
+        Some(dir.canonicalize().unwrap())
+    } else {
+        eprintln!("skipping: Testbench fixture missing, run scripts/make-testbench-fixture.sh");
+        None
+    }
+}
+
+#[test]
+fn laravel_ready_reports_env_and_database() {
+    let (Some(php), Some(project)) = (php(), fixture()) else {
+        return;
+    };
+    let config = Config {
+        project: Some(project.display().to_string()),
+        ..Config::default()
+    };
+    let (ready, _) = run_once(&php, &config, "1", TIMEOUT).unwrap();
+    assert_eq!(ready.app_env.as_deref(), Some("local"));
+    let database = ready.database.expect("database");
+    assert_eq!(database.driver, "sqlite");
+    assert_eq!(database.name.as_deref(), Some("database.sqlite"));
+    assert!(ready.testbench.is_none());
+}
+
+#[test]
+fn plain_ready_has_no_app_info() {
+    let Some(php) = php() else {
+        return;
+    };
+    let (ready, _) = run_once(&php, &Config::default(), "1", TIMEOUT).unwrap();
+    assert_eq!(
+        (ready.app_env, ready.database, ready.testbench),
+        (None, None, None)
+    );
+}
+
+#[test]
+fn testbench_ready_reports_package_providers() {
+    let (Some(php), Some(project)) = (php(), testbench_fixture()) else {
+        return;
+    };
+    let config = Config {
+        project: Some(project.display().to_string()),
+        ..Config::default()
+    };
+    let (ready, out) = run_once(&php, &config, "app('fixture.foo')", TIMEOUT).unwrap();
+    assert_eq!(ready.driver, "testbench");
+    assert_eq!(ready.framework.unwrap().name, "Laravel");
+    assert_eq!(ready.app_env.as_deref(), Some("testing"));
+    assert_eq!(ready.database.unwrap().driver, "sqlite");
+    let testbench = ready.testbench.expect("testbench");
+    assert!(!testbench.version.is_empty());
+    assert!(
+        testbench
+            .providers
+            .contains(&"Fixture\\FooServiceProvider".into()),
+        "{:?}",
+        testbench.providers
+    );
+    assert!(testbench.migrated.is_some());
+    assert_eq!(string_value(out.result().unwrap()), "foo");
+    assert!(out.queries().is_empty(), "{:?}", out.queries());
 }

@@ -132,7 +132,7 @@ impl RunState {
             }),
             Event::Error(error) => self.error = Some(error),
             Event::Done(done) => self.done = Some(done),
-            Event::IntrospectResult(_) => {}
+            Event::IntrospectResult(_) | Event::Log { .. } => {}
         }
     }
 
@@ -318,11 +318,13 @@ mod tests {
         Ready {
             driver: "bare".into(),
             framework: None,
-            database: None,
             php: "8.5.0".into(),
             boot_ms: 1.0,
             project: None,
             pid: 1,
+            app_env: None,
+            database: None,
+            testbench: None,
         }
     }
 

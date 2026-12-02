@@ -179,6 +179,18 @@ pub enum Event {
     Dump(Dump),
     Query(Query),
     Warning(Warning),
+    /// A Laravel log message (`Log::info()`, `logger()`...), from the `MessageLogged` event.
+    Log {
+        /// PSR-3 level: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`.
+        level: String,
+        message: String,
+        /// Channel that logged it (`stack`, `single`...), when known.
+        #[serde(default)]
+        channel: Option<String>,
+        /// Editor line that led to the log call.
+        #[serde(default)]
+        line: Option<u32>,
+    },
     /// Value of the last expression (or of an explicit top-level `return`).
     Result {
         value: Node,
@@ -192,21 +204,39 @@ pub enum Event {
 pub struct Ready {
     pub driver: String,
     pub framework: Option<Framework>,
-    /// The default database connection from config (no connection is made).
-    #[serde(default)]
-    pub database: Option<Database>,
     pub php: String,
     /// From runner start to ready (excludes PHP process start-up).
     pub boot_ms: f64,
     pub project: Option<String>,
     pub pid: u32,
+    /// Laravel's `app()->environment()` (`local`, `staging`, `production`...).
+    #[serde(default)]
+    pub app_env: Option<String>,
+    /// The default database connection, from config (not connected).
+    #[serde(default)]
+    pub database: Option<Database>,
+    /// Set by the Testbench driver.
+    #[serde(default)]
+    pub testbench: Option<TestbenchInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Database {
+    /// `sqlite`, `mysql`, `pgsql`...
     pub driver: String,
-    /// Database name (file name for SQLite).
+    /// Database name; the file name for SQLite paths.
+    #[serde(default)]
     pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestbenchInfo {
+    pub version: String,
+    /// Loaded service providers outside `Illuminate\`, `Orchestra\` and `App\` (the package's own).
+    pub providers: Vec<String>,
+    /// Whether the `migrations` table exists; `None` without a usable database.
+    #[serde(default)]
+    pub migrated: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,8 +384,12 @@ pub enum Node {
         class: String,
         id: u64,
         exists: bool,
+        /// Attributes minus the model's `$hidden` ones.
         attributes: Vec<Item>,
         relations: Vec<Item>,
+        /// The model's `$hidden` attributes, kept apart so the UI can mask them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hidden: Vec<Item>,
         #[serde(default)]
         truncated: bool,
     },
@@ -451,7 +485,11 @@ pub enum Visibility {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
+    /// Row keys, minus model `$hidden` attributes.
     pub columns: Vec<String>,
+    /// `$hidden` attributes present on the rows (their values are in each model's `hidden`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
 }
 
 impl Node {

@@ -47,17 +47,24 @@ One JSON object per line, prefixed with `\x1eTRS ` (record separator + `TRS `). 
 
 | `type` | Fields | When |
 |---|---|---|
-| `ready` | `driver`, `framework` (`{name, version}` or null), `database` (default connection `{driver, name}` from config, or null), `php`, `boot_ms`, `project`, `pid` | Project booted, waiting for `run` |
+| `ready` | `driver`, `framework` (`{name, version}` or null), `php`, `boot_ms`, `project`, `pid`, `app_env`, `database`, `testbench` | Project booted, waiting for `run` |
 | `output` | `text` | Captured echo/print output, in order with other events |
 | `dump` | `value` (Node), `label`, `line`, `file`, `file_line` | Each `dump()`/`dd()` argument |
 | `query` | `sql`, `raw_sql`, `bindings` (Nodes), `time_ms`, `connection`, `line` | Each SQL query (Laravel/Testbench) |
 | `warning` | `level` (`warning`/`notice`/`deprecated`/`error`), `message`, `file`, `line`, `editor_line` | Non-fatal PHP error; the run continues |
+| `log` | `level` (PSR-3: `debug` … `emergency`), `message`, `channel` (e.g. `stack`, or null), `line` | Each Laravel log message (`MessageLogged`; Laravel/Testbench). `line` is the editor line that led there |
 | `result` | `value` (Node) | Code finished; value of the last expression |
 | `error` | `phase` (`boot`/`run`), `fatal`, `exception` | Uncaught throwable or PHP fatal error |
 | `introspect_result` | see above | Introspection mode only |
 | `done` | `status` (`ok`/`error`/`exit`), `duration_ms`, `memory_peak` | Always last for a run (`exit` = `exit()`/`dd()`) |
 
 A boot failure sends `error` with `phase: "boot"` and exits without `ready`.
+
+**`ready` app info** (null when not Laravel/Testbench or unknown):
+
+- `app_env`: `app()->environment()`.
+- `database`: `{driver, name}` of the default connection, from config only (never connects); `name` is the file name for SQLite paths, `:memory:` as is, or null.
+- `testbench` (Testbench driver only): `{version, providers, migrated}`. `version` = installed `orchestra/testbench` (else `-core`), without `v`; `providers` = loaded service providers outside `Illuminate\`, `Orchestra\` and `App\`; `migrated` = whether the `migrations` table exists, null when that check fails. The Testbench driver's `framework` is `{name: "Laravel", version}`.
 
 **Lines.** `line`/`editor_line` are 1-based lines in the editor text as sent. For code outside the editor, `file` + `line` are set instead. A dump or query from project code gets both: `line` is the editor line that led there.
 
@@ -79,7 +86,7 @@ Tagged by `t`:
 | `string` | `v`, `len` (bytes), `truncated` |
 | `array` | `count`, `list`, `items` (`[{k, v}]`, `k` int or string), `truncated`, `table` |
 | `collection` | `class`, `id` + array fields (Laravel `Collection`) |
-| `model` | `class`, `id`, `exists`, `attributes` (`[{k, v}]`), `relations` (`[{k, v}]`, loaded only), `truncated` |
+| `model` | `class`, `id`, `exists`, `attributes` (`[{k, v}]`, minus `getHidden()`), `relations` (`[{k, v}]`, loaded only), `hidden` (`[{k, v}]`, the `$hidden` attributes; omitted when none), `truncated` |
 | `object` | `class`, `id`, `props` (`[{name, vis, owner, v}]`, `vis` = `public`/`protected`/`private`), `truncated` |
 | `ref` | `class`, `id`: an object already shown in this tree (cycle or repeat) |
 | `closure` | `id`, `params`, `name`, `file`/`line` or `editor_line`, `this` |
@@ -87,4 +94,4 @@ Tagged by `t`:
 | `datetime` | `class`, `v` (`Y-m-d H:i:s.u`), `tz` |
 | `resource` | `kind`, `id` |
 
-`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. A top-level list (array or collection) shows up to `max_rows` items instead of `max_items`, and its node budget grows to `max(max_nodes, 40 × max_rows)`; nested containers keep `max_items`. `table: {columns}` marks a list whose rows are all string-keyed arrays, models or stdClass objects with the same keys.
+`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. A top-level list (array or collection) shows up to `max_rows` items instead of `max_items`, and its node budget grows to `max(max_nodes, 40 × max_rows)`; nested containers keep `max_items`. `table: {columns, hidden}` marks a list whose rows are all string-keyed arrays, models or stdClass objects with the same keys. Model `$hidden` attributes are left out of `columns` and listed by name in `hidden` (omitted when none); their values are in each row's `hidden`. Hidden values are sent so the UI can reveal them, but must stay masked until it does.

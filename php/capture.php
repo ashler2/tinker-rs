@@ -62,13 +62,51 @@ final class Capture
 
         if ($app !== null && class_exists(\Illuminate\Database\Events\QueryExecuted::class)) {
             try {
-                $app->make('events')->listen(
+                $events = $app->make('events');
+                $events->listen(
                     \Illuminate\Database\Events\QueryExecuted::class,
                     static fn ($query) => self::query($query)
+                );
+                $events->listen(
+                    \Illuminate\Log\Events\MessageLogged::class,
+                    static fn ($logged) => self::log($logged, $app)
                 );
             } catch (\Throwable) {
                 // No events/database in this app: no query list.
             }
+        }
+    }
+
+    public static function log(object $logged, object $app): void
+    {
+        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS | DEBUG_BACKTRACE_PROVIDE_OBJECT);
+        Io::emit('log', [
+            'level' => (string) $logged->level,
+            'message' => is_string($logged->message) ? $logged->message : json_encode($logged->message),
+            'channel' => self::logChannel($trace, $app),
+            'line' => self::editorLine($trace),
+        ]);
+    }
+
+    /** Name of the channel whose Logger fired the event (MessageLogged doesn't carry it). */
+    private static function logChannel(array $trace, object $app): ?string
+    {
+        try {
+            $manager = $app->make('log');
+            foreach ($trace as $frame) {
+                if (($frame['object'] ?? null) instanceof \Illuminate\Log\Logger) {
+                    $name = array_search($frame['object'], $manager->getChannels(), true);
+                    if (is_string($name)) {
+                        return $name;
+                    }
+                    break;
+                }
+            }
+            $default = $manager->getDefaultDriver();
+
+            return is_string($default) ? $default : null;
+        } catch (\Throwable) {
+            return null;
         }
     }
 

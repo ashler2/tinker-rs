@@ -21,21 +21,47 @@ abstract class Driver
         return null;
     }
 
-    /** Default database connection from config, without connecting. @return array{driver: string, name: ?string}|null */
+    public function appEnv(): ?string
+    {
+        try {
+            return $this->app !== null && method_exists($this->app, 'environment') ? (string) $this->app->environment() : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Default connection's driver and database name, read from config only (never connects).
+     *
+     * @return array{driver: string, name: ?string}|null
+     */
     public function database(): ?array
     {
-        if ($this->app === null || ! $this->app->bound('config')) {
-            return null;
-        }
-        $config = $this->app['config'];
-        $default = $config->get('database.default');
-        $driver = $default === null ? null : $config->get("database.connections.{$default}.driver");
-        if (! is_string($driver)) {
-            return null;
-        }
-        $name = $config->get("database.connections.{$default}.database");
+        try {
+            if ($this->app === null || ! $this->app->bound('config')) {
+                return null;
+            }
+            $config = $this->app->make('config');
+            $connection = $config->get('database.connections.'.$config->get('database.default'));
+            if (! is_array($connection) || ! isset($connection['driver'])) {
+                return null;
+            }
+            $name = $connection['database'] ?? null;
+            $name = is_string($name) && $name !== '' ? $name : null;
+            if ($name !== null && $connection['driver'] === 'sqlite' && $name !== ':memory:') {
+                $name = basename($name);
+            }
 
-        return ['driver' => $driver, 'name' => is_string($name) ? basename($name) : null];
+            return ['driver' => (string) $connection['driver'], 'name' => $name];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @return array{version: string, providers: list<string>, migrated: ?bool}|null */
+    public function testbench(): ?array
+    {
+        return null;
     }
 
     /** @return list<class-string<Driver>> */
@@ -118,7 +144,33 @@ final class TestbenchDriver extends Driver
 
     public function framework(): ?array
     {
-        return ['name' => 'Testbench', 'version' => $this->app->version()];
+        return ['name' => 'Laravel', 'version' => $this->app->version()];
+    }
+
+    public function testbench(): ?array
+    {
+        $version = null;
+        foreach (['orchestra/testbench', 'orchestra/testbench-core'] as $package) {
+            if (class_exists(\Composer\InstalledVersions::class) && \Composer\InstalledVersions::isInstalled($package)) {
+                $version = ltrim((string) \Composer\InstalledVersions::getPrettyVersion($package), 'v');
+                break;
+            }
+        }
+        $providers = array_values(array_filter(
+            array_keys($this->app->getLoadedProviders()),
+            static fn (string $provider) => ! str_starts_with($provider, 'Illuminate\\')
+                && ! str_starts_with($provider, 'Orchestra\\')
+                && ! str_starts_with($provider, 'App\\'),
+        ));
+        $migrated = null;
+        if ($this->database() !== null) {
+            try {
+                $migrated = $this->app->make('db')->connection()->getSchemaBuilder()->hasTable('migrations');
+            } catch (\Throwable) {
+            }
+        }
+
+        return ['version' => $version ?? '', 'providers' => $providers, 'migrated' => $migrated];
     }
 }
 
