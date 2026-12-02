@@ -19,7 +19,11 @@ fn main() {
     let cli = cli::Cli::parse();
 
     match cli.smoke {
-        Some(code) => std::process::exit(cli::run_smoke(&code, cli.project.as_deref())),
+        Some(code) => std::process::exit(cli::run_smoke(
+            &code,
+            cli.project.as_deref(),
+            cli.php.as_deref(),
+        )),
         None => app::run(started, cli.project),
     }
 }

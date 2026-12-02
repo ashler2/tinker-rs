@@ -1,7 +1,7 @@
 use crate::run_state::RunState;
 use clap::Parser;
 use std::path::PathBuf;
-use tinker_core::runtime::{Outcome, Runtime, RuntimeOptions};
+use tinker_core::runtime::{Outcome, Runtime, RuntimeOptions, TargetSpec};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -17,10 +17,14 @@ pub struct Cli {
     /// Project to run against (defaults to a plain PHP sandbox).
     #[arg(long, value_name = "PATH")]
     pub project: Option<PathBuf>,
+
+    /// PHP binary for `--smoke` (path or name on `PATH`), instead of the settings or detection.
+    #[arg(long, value_name = "PHP", requires = "smoke")]
+    pub php: Option<String>,
 }
 
 /// Runs `code` once through the same event handling as the UI.
-pub fn smoke(code: &str, project: Option<&std::path::Path>) -> RunState {
+pub fn smoke(code: &str, project: Option<&std::path::Path>, php: Option<&str>) -> RunState {
     let options = RuntimeOptions {
         watch: false,
         prewarm: false,
@@ -28,7 +32,11 @@ pub fn smoke(code: &str, project: Option<&std::path::Path>) -> RunState {
     };
     let runtime = Runtime::with_options(crate::app::storage(), options);
     let mut state = RunState::running();
-    match runtime.open(crate::app::target(project)) {
+    let spec = TargetSpec {
+        php: php.map(str::to_owned),
+        ..crate::app::target(project)
+    };
+    match runtime.open(spec) {
         Ok(session) => {
             for event in session.run(code).events().iter() {
                 state.apply(event);
@@ -46,8 +54,8 @@ pub fn smoke(code: &str, project: Option<&std::path::Path>) -> RunState {
     state
 }
 
-pub fn run_smoke(code: &str, project: Option<&std::path::Path>) -> i32 {
-    let state = smoke(code, project);
+pub fn run_smoke(code: &str, project: Option<&std::path::Path>, php: Option<&str>) -> i32 {
+    let state = smoke(code, project, php);
     println!("{}", state.to_json());
     match state.outcome() {
         Some(Outcome::Ok | Outcome::Exit) => 0,
@@ -66,6 +74,13 @@ mod tests {
             .unwrap();
         assert_eq!(cli.smoke.as_deref(), Some("1 + 1;"));
         assert_eq!(cli.project, Some(PathBuf::from("/srv/app")));
+    }
+
+    #[test]
+    fn php_flag_needs_smoke() {
+        let cli = Cli::try_parse_from(["tinker-rs", "--smoke", "1", "--php", "php84"]).unwrap();
+        assert_eq!(cli.php.as_deref(), Some("php84"));
+        assert!(Cli::try_parse_from(["tinker-rs", "--php", "php84"]).is_err());
     }
 
     #[test]
@@ -94,7 +109,7 @@ mod tests {
         if !has_php() {
             return;
         }
-        let json = smoke("<?php\ndump('hi');\n1 + 1", None).to_json();
+        let json = smoke("<?php\ndump('hi');\n1 + 1", None, None).to_json();
         assert_eq!(json["outcome"], "ok");
         assert_eq!(json["result"]["v"], 2);
         assert_eq!(json["result_text"], "= 2");
@@ -107,7 +122,7 @@ mod tests {
         if !has_php() {
             return;
         }
-        let state = smoke("<?php\n\nthrow new RuntimeException('nope');", None);
+        let state = smoke("<?php\n\nthrow new RuntimeException('nope');", None, None);
         let json = state.to_json();
         assert_eq!(json["outcome"], "error");
         assert_eq!(json["error"]["class"], "RuntimeException");
@@ -125,7 +140,7 @@ mod tests {
         if !has_php() {
             return;
         }
-        let json = smoke("<?php\nApp\\Models\\User::count()", Some(&fixture)).to_json();
+        let json = smoke("<?php\nApp\\Models\\User::count()", Some(&fixture), None).to_json();
         assert_eq!(json["outcome"], "ok", "{json}");
         assert_eq!(json["result"]["v"], 10);
         assert_eq!(json["driver"], "laravel");
