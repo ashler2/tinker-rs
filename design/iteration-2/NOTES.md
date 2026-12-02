@@ -148,3 +148,9 @@ Differences to fix:
 - Syntax colours: the `--syn-*` tokens for keywords, classes/types, strings and numbers (also `true`/`false`/`null`); comments subtle italic; operators and punctuation muted; methods, functions and variables in the text colour, as in the frames. The `$` of a variable is not muted.
 - The gutter always reserves the dot's column, so the gutter is a little wider than the frames even without an error.
 - The error squiggle, gutter dot and its popover clear on any edit as well as on the next run.
+
+## Visual pass fixes — header and palette
+
+- The header shrinks in this order: tabs, then segment labels (ellipsis), then the PHP version, which clips from the right rather than switching cleanly to "PHP" (the header has no window width to test against). The worker word hides when the results are stacked, not at a pixel width. The palette button stays at 520 px; frame F drops it.
+- The scrim token also replaces gpui-kit's overlay colour, so the write-guard backdrop (C2) uses it too.
+- Palette commands rank by where the match starts (label start, then a later word, then anywhere), in command order within each tier, not by fuzzy score. Re-run entries sit after Run selection; only the newest shows unless the query names a run (`3`, `#3`, `re-run 3`). Our command is "Clear output", so `re` doesn't list it as G's "Clear results" does.
