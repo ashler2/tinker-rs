@@ -1,10 +1,7 @@
-//! GUI startup: one window holding the workspace view.
-
 use crate::views::workspace::Workspace;
 use gpui_kit::*;
 use std::time::Instant;
 
-/// Set to print startup timings to stderr.
 const TIMING_ENV: &str = "TINKER_RS_TIMING";
 
 pub fn run(started: Instant) {

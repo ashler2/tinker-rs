@@ -1,11 +1,8 @@
-//! Result area under the editor.
-
 use crate::state::RunState;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
-/// Element id of the result area (used by UI tests).
 pub const RESULT_ID: &str = "result";
 
 pub fn result_panel(state: &RunState, cx: &App) -> impl IntoElement {

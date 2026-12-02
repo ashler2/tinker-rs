@@ -1,5 +1,3 @@
-//! Main window content: editor, toolbar and result area.
-
 use crate::state::RunState;
 use crate::views::result::result_panel;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -7,7 +5,6 @@ use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::*;
 
-/// Element id of the Run button (used by UI tests).
 pub const RUN_ID: &str = "run";
 
 pub struct Workspace {

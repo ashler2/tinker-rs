@@ -19,7 +19,6 @@ final class Capture
         return Serializer::fromLimits(self::$limits)->serialize($value);
     }
 
-    /** `{editor_line}` for editor code, else `{file, line}`. */
     public static function location(?string $file, ?int $line): array
     {
         if ($file === null || $file === '') {

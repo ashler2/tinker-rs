@@ -6,7 +6,6 @@ namespace TinkerRs;
 
 final class Runner
 {
-    /** boot | ready | run | done */
     private static string $phase = 'boot';
 
     private static float $runStarted = 0.0;

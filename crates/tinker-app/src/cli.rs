@@ -1,5 +1,3 @@
-//! Command-line arguments. With no arguments the GUI opens.
-
 use clap::Parser;
 use std::path::PathBuf;
 use tinker_core::{RunRequest, run_stub};
@@ -20,7 +18,6 @@ pub struct Cli {
     pub project: Option<PathBuf>,
 }
 
-/// `--smoke` mode: never opens a window.
 pub fn run_smoke(code: String, project: Option<PathBuf>) {
     let result = run_stub(&RunRequest { code, project });
     println!("{}", result.to_json_line());

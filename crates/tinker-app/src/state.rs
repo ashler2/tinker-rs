@@ -1,5 +1,3 @@
-//! UI-independent state the views render.
-
 use gpui_kit::SharedString;
 use tinker_core::{RunRequest, StubResult, run_stub};
 
@@ -20,7 +18,6 @@ impl RunState {
         }))
     }
 
-    /// Text shown in the result area.
     pub fn summary(&self) -> SharedString {
         match self {
             Self::Idle => "Press Run to execute the code.".into(),

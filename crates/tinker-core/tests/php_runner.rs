@@ -68,8 +68,6 @@ fn string_value(node: &Node) -> &str {
     }
 }
 
-// ---------------------------------------------------------------- plain PHP
-
 #[test]
 fn last_expression_is_returned() {
     let Some(out) = plain("<?php\n\n1 + 1") else {
@@ -457,8 +455,6 @@ fn works_on_php_82() {
     .1;
     assert_eq!(error.error().unwrap().exception.editor_line, Some(2));
 }
-
-// ---------------------------------------------------------------- Laravel fixture
 
 #[test]
 fn laravel_boots_and_counts_users() {

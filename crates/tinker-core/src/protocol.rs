@@ -8,14 +8,12 @@ use serde::{Deserialize, Serialize};
 /// Prefix on every event line PHP writes (ASCII record separator + `TRS `).
 pub const MARKER: &str = "\x1eTRS ";
 
-/// Encodes one stdin frame: `<byte length>\n<bytes>`.
 pub fn frame(body: &[u8]) -> Vec<u8> {
     let mut out = format!("{}\n", body.len()).into_bytes();
     out.extend_from_slice(body);
     out
 }
 
-/// One stdout line from PHP.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
     Event(Box<Event>),
@@ -43,15 +41,10 @@ pub fn parse_line(line: &str) -> Line {
     }
 }
 
-// ---------------------------------------------------------------- core -> PHP
-
-/// Messages core sends after the runner script.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    /// First message: what to boot.
     Config(Config),
-    /// Second message: the editor code (with or without `<?php`).
     Run { code: String },
 }
 
@@ -88,8 +81,6 @@ impl Default for Limits {
     }
 }
 
-// ---------------------------------------------------------------- PHP -> core
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -111,10 +102,8 @@ pub enum Event {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ready {
-    /// `laravel`, `testbench`, `composer` or `bare`.
     pub driver: String,
     pub framework: Option<Framework>,
-    /// PHP_VERSION, e.g. `8.4.12`.
     pub php: String,
     /// From runner start to ready (excludes PHP process start-up).
     pub boot_ms: f64,
@@ -231,15 +220,11 @@ pub enum DoneStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Done {
     pub status: DoneStatus,
-    /// Time spent in the editor code only.
     pub duration_ms: f64,
     /// Peak memory during the run, in bytes (PHP 8.2+; whole process before that).
     pub memory_peak: u64,
 }
 
-// ---------------------------------------------------------------- value tree
-
-/// A serialised PHP value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Node {
@@ -256,7 +241,6 @@ pub enum Node {
     },
     String {
         v: String,
-        /// Length in bytes of the full string.
         len: usize,
         #[serde(default)]
         truncated: bool,
@@ -324,17 +308,14 @@ pub enum Node {
     },
 }
 
-/// Contents of an array or collection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Items {
     /// Full element count (`items` may be shorter when truncated).
     pub count: usize,
-    /// Keys are 0..n in order.
     pub list: bool,
     pub items: Vec<Item>,
     #[serde(default)]
     pub truncated: bool,
-    /// Present when every row is a string-keyed array, model or stdClass with the same keys.
     #[serde(default)]
     pub table: Option<Table>,
 }
@@ -376,7 +357,6 @@ pub struct Table {
 }
 
 impl Node {
-    /// Child items of an array or collection.
     pub fn items(&self) -> Option<&Items> {
         match self {
             Node::Array(items) | Node::Collection { items, .. } => Some(items),
@@ -384,7 +364,6 @@ impl Node {
         }
     }
 
-    /// Looks up an array/collection item, model attribute/relation or object property by key.
     pub fn get(&self, key: &str) -> Option<&Node> {
         fn find<'a>(items: &'a [Item], key: &str) -> Option<&'a Node> {
             items

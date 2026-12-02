@@ -6,7 +6,6 @@ namespace TinkerRs;
 
 final class Code
 {
-    /** Editor code -> eval-ready code, keeping line numbers unchanged. */
     public static function prepare(string $code): string
     {
         $code = preg_replace_callback(

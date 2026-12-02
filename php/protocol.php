@@ -24,7 +24,6 @@ final class Io
         return is_array($message) ? $message : null;
     }
 
-    /** Writes one event line, after any user output captured so far. */
     public static function emit(string $type, array $data = []): void
     {
         Output::flush();

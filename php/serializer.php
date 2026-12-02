@@ -78,7 +78,6 @@ final class Serializer
         return $depth >= $this->maxDepth || $this->nodes >= $this->maxNodes;
     }
 
-    /** Shared shape for arrays and collections: count, list, items, truncated, table. */
     private function items(array $values, int $depth, bool $list): array
     {
         $node = ['count' => count($values), 'list' => $list, 'items' => []];
@@ -103,7 +102,6 @@ final class Serializer
         return $node;
     }
 
-    /** Columns when every row is a string-keyed array, model or stdClass with the same keys. */
     private static function tableColumns(array $rows): ?array
     {
         $columns = null;
