@@ -6,6 +6,7 @@ mod first_run;
 mod hidden;
 mod layout;
 mod output;
+mod palette;
 mod results;
 mod runs;
 mod sandbox;

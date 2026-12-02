@@ -10,12 +10,13 @@ pub enum Group {
 }
 
 impl Group {
+    /// Display order.
     pub const ALL: [Group; 5] = [
         Group::Commands,
         Group::Snippets,
+        Group::History,
         Group::Projects,
         Group::Connections,
-        Group::History,
     ];
 
     pub fn prefix(self) -> Option<char> {
@@ -28,13 +29,25 @@ impl Group {
         }
     }
 
+    /// Group label above its rows.
     pub fn title(self) -> &'static str {
         match self {
-            Group::Commands => "Command",
-            Group::Snippets => "Snippet",
-            Group::Projects => "Project",
-            Group::Connections => "Connection",
+            Group::Commands => "Commands",
+            Group::Snippets => "Snippets",
+            Group::Projects => "Projects",
+            Group::Connections => "Connections",
             Group::History => "History",
+        }
+    }
+
+    /// Footer word for the prefix.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Group::Commands => "commands",
+            Group::Snippets => "snippets",
+            Group::Projects => "projects",
+            Group::Connections => "connections",
+            Group::History => "history",
         }
     }
 }
