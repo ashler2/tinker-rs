@@ -7192,6 +7192,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "open",
+ "serde",
  "serde_json",
  "tempfile",
  "tinker-core",
