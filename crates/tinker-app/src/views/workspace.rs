@@ -84,6 +84,7 @@ pub struct Workspace {
     pub settings_form: Option<SettingsForm>,
     pub connection_form: Option<ConnectionForm>,
     pub palette: Option<crate::views::palette::PaletteState>,
+    pub first_run: Option<crate::views::first_run::FirstRun>,
     pub sidebar: bool,
     pub sidebar_search: Entity<InputState>,
     focus: FocusHandle,
@@ -124,14 +125,18 @@ impl Workspace {
             let path = canonical_project(project).to_string_lossy().into_owned();
             touch_recent(runtime.storage(), path, cx);
         }
-        if saved.tabs.is_empty() {
-            saved.tabs.push(SavedTab::new(
-                &TargetSpec::sandbox(),
-                tinker_core::SAMPLE_CODE,
-                None,
-            ));
+        let first_run = saved.tabs.is_empty();
+        if first_run {
+            let starter = crate::views::sandbox::starter(cx);
+            saved
+                .tabs
+                .push(SavedTab::new(&TargetSpec::sandbox(), &starter, None));
         }
-        Self::from_saved(runtime, saved, window, cx)
+        let mut workspace = Self::from_saved(runtime, saved, window, cx);
+        if first_run {
+            workspace.start_first_run(window, cx);
+        }
+        workspace
     }
 
     fn from_saved(
@@ -169,6 +174,7 @@ impl Workspace {
             settings_form: None,
             connection_form: None,
             palette: None,
+            first_run: None,
             sidebar: false,
             sidebar_search,
             focus: cx.focus_handle(),
@@ -296,6 +302,7 @@ impl Workspace {
     }
 
     fn tab_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.first_run = None;
         self.active_tab().update(cx, |tab, cx| tab.ensure_open(cx));
         if self.panel.is_some() || self.sidebar {
             self.refresh_lists(cx);
@@ -906,7 +913,10 @@ impl Render for Workspace {
         {
             self.dialog_closed(panel, window, cx);
         }
-        body = body.child(div().flex_1().min_w_0().h_full().child(tab.clone()));
+        let main = self
+            .render_first_run(cx)
+            .unwrap_or_else(|| tab.clone().into_any_element());
+        body = body.child(div().flex_1().min_w_0().h_full().child(main));
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)

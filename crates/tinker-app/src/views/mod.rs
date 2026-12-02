@@ -1,3 +1,4 @@
+pub mod first_run;
 pub mod header;
 pub mod palette;
 pub mod panels;

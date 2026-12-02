@@ -142,6 +142,7 @@ pub const ICONS: &[IconName] = &[
     IconName::Check,
     IconName::ChevronDown,
     IconName::Folder,
+    IconName::FolderOpen,
     IconName::Settings,
     IconName::Sun,
     IconName::Moon,
