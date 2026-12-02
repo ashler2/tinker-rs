@@ -217,7 +217,8 @@ fn error_card(tab: &Tab, phase: Phase, exception: &Exception, cx: &mut Context<T
         Phase::Boot => format!("Project failed to boot · {}", exception.class),
         Phase::Run => exception.class.clone(),
     };
-    let location = match (exception.editor_line, &exception.file, exception.line) {
+    let file = exception.file.as_deref().filter(|f| !is_runner_file(f));
+    let location = match (exception.editor_line, file, exception.line) {
         (Some(line), _, _) => Some(format!("line {line}")),
         (None, Some(file), Some(line)) => {
             Some(format!("{}:{line}", short_path(file, tab.spec_project())))
@@ -325,6 +326,11 @@ fn error_card(tab: &Tab, phase: Phase, exception: &Exception, cx: &mut Context<T
         )));
     }
     card.into_any_element()
+}
+
+/// PHP's pseudo file name for eval'd code (the runner itself).
+fn is_runner_file(file: &str) -> bool {
+    file.contains("eval()'d code")
 }
 
 fn frame_row(

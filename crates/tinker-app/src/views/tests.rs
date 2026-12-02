@@ -81,6 +81,10 @@ impl Harness {
 }
 
 fn open(cx: &mut TestAppContext) -> Option<Harness> {
+    open_on(cx, TargetSpec::sandbox())
+}
+
+fn open_on(cx: &mut TestAppContext, spec: TargetSpec) -> Option<Harness> {
     if PhpDetector::new().detect(None).is_none() {
         eprintln!("skipping: no PHP found");
         return None;
@@ -108,7 +112,7 @@ fn open(cx: &mut TestAppContext) -> Option<Harness> {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Workspace::new(runtime, TargetSpec::sandbox(), window, cx)),
+            |window, cx| cx.new(|cx| Workspace::new(runtime, spec, window, cx)),
         )
         .expect("open test window");
         (window.downcast::<Root>().expect("Base Root"), workspace)
@@ -196,4 +200,21 @@ fn clear_empties_the_output(cx: &mut TestAppContext) {
     assert!(tab.read_with(cx, |tab, _| tab.run.is_empty()));
     assert_eq!(h.label(cx, RESULT_ID), "Press Run to execute the code.");
     assert!(h.with_window(cx, |window, _| window.try_find(card_id(0)).is_none()));
+}
+
+#[gpui_kit::test]
+fn a_boot_failure_explains_why(cx: &mut TestAppContext) {
+    let Some(h) = open_on(cx, TargetSpec::local("/nonexistent/tinker-rs-app")) else {
+        return;
+    };
+
+    h.run(cx, "<?php\n1");
+
+    let label = h.label(cx, ERROR_ID);
+    assert!(
+        label.starts_with("Project failed to boot · RuntimeException: Project directory not found"),
+        "{label}"
+    );
+    assert!(!label.contains("eval()'d"), "{label}");
+    assert_eq!(h.label(cx, STATUS_ID), "Project failed to boot");
 }
