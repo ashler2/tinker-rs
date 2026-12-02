@@ -378,6 +378,7 @@ mod tests {
             kind,
             detail: Some(detail.into()),
             doc: None,
+            description: None,
             is_static: false,
         };
         let found = [

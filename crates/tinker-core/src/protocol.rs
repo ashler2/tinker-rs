@@ -71,6 +71,8 @@ pub enum IntrospectOp {
     Members,
     /// A short class name to its fully qualified name.
     Resolve,
+    /// A class's kind and docblock.
+    ClassDoc,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +83,15 @@ pub struct IntrospectResult {
     pub class: Option<String>,
     #[serde(default)]
     pub items: Vec<Member>,
+    /// `class_doc`: `class`, `interface`, `trait`, `enum`, ...
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// `class_doc`: first paragraph of the class docblock.
+    #[serde(default)]
+    pub doc: Option<String>,
+    /// `class_doc`: the docblock's next paragraph.
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -95,6 +106,9 @@ pub struct Member {
     /// First paragraph of the docblock.
     #[serde(default)]
     pub doc: Option<String>,
+    /// The docblock's next paragraph (methods only, shortened).
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(rename = "static", default)]
     pub is_static: bool,
 }

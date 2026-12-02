@@ -164,6 +164,7 @@ fn docblocks_and_properties_are_reported() {
     let add = find(&members, "add");
     assert_eq!(add.detail.as_deref(), Some("(int $n = 1): static"));
     assert_eq!(add.doc.as_deref(), Some("Adds one item."));
+    assert_eq!(add.description.as_deref(), Some("More text."));
     let count = find(&members, "count");
     assert_eq!(count.kind, MemberKind::Property);
     assert_eq!(count.detail.as_deref(), Some("int"));
@@ -173,6 +174,29 @@ fn docblocks_and_properties_are_reported() {
     let statics = intro.members("Box", true, None).unwrap();
     assert_eq!(find(&statics, "SIZE").detail.as_deref(), Some("3"));
     assert_eq!(find(&statics, "$made").kind, MemberKind::Property);
+}
+
+#[test]
+fn class_docs_give_kind_and_docblock() {
+    let Some(env) = env() else { return };
+    let root = env.project(&[(
+        "Crate.php",
+        "<?php\n/**\n * Holds boxes.\n *\n * Stacks up to\n * ten high.\n *\n * Ignored.\n * @see Box\n */\nfinal class Crate {}",
+    )]);
+    let session = env.open(Some(&root));
+    let intro = session.introspector().unwrap();
+    assert_eq!(intro.cached_class_doc("Crate"), None);
+    let doc = intro.class_doc("Crate").unwrap();
+    assert_eq!(doc.class, "Crate");
+    assert_eq!(doc.kind, "final class");
+    assert_eq!(doc.doc.as_deref(), Some("Holds boxes."));
+    assert_eq!(doc.description.as_deref(), Some("Stacks up to ten high."));
+    assert_eq!(intro.cached_class_doc("\\Crate"), Some(doc));
+    assert_eq!(intro.class_doc("Countable").unwrap().kind, "interface");
+    assert!(matches!(
+        intro.class_doc("Nope"),
+        Err(IntrospectError::Php(_))
+    ));
 }
 
 #[test]

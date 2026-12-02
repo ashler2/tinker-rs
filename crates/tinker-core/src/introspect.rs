@@ -48,6 +48,29 @@ pub struct Members {
     pub items: Vec<Member>,
 }
 
+/// A class's kind and docblock.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassDoc {
+    pub class: String,
+    /// `class`, `interface`, `trait`, `enum`, `abstract class` or `final class`.
+    pub kind: String,
+    /// First paragraph of the docblock.
+    pub doc: Option<String>,
+    /// The docblock's next paragraph, shortened.
+    pub description: Option<String>,
+}
+
+impl ClassDoc {
+    fn from(result: &IntrospectResult, class: &str) -> Self {
+        Self {
+            class: result.class.clone().unwrap_or_else(|| class.to_owned()),
+            kind: result.kind.clone().unwrap_or_else(|| "class".into()),
+            doc: result.doc.clone(),
+            description: result.description.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
     op: IntrospectOp,
@@ -127,6 +150,31 @@ impl Introspector {
             model: None,
         })?;
         Ok(result.class.clone())
+    }
+
+    /// The kind and docblock of `class`.
+    pub fn class_doc(&self, class: &str) -> Result<ClassDoc, IntrospectError> {
+        let result = self.request(Self::class_doc_key(class))?;
+        Ok(ClassDoc::from(&result, class))
+    }
+
+    /// A cached [`Self::class_doc`] answer, without touching PHP.
+    pub fn cached_class_doc(&self, class: &str) -> Option<ClassDoc> {
+        let key = Self::class_doc_key(class);
+        let result = self.inner.cache.lock().unwrap().get(&key).cloned()?;
+        result
+            .error
+            .is_none()
+            .then(|| ClassDoc::from(&result, class))
+    }
+
+    fn class_doc_key(class: &str) -> Key {
+        Key {
+            op: IntrospectOp::ClassDoc,
+            class: class.trim_start_matches('\\').to_owned(),
+            is_static: false,
+            model: None,
+        }
     }
 
     /// A cached answer, without touching PHP.

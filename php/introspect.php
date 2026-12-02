@@ -29,6 +29,7 @@ final class Introspect
             $reply = match ($request['op'] ?? null) {
                 'members' => self::members($class, (bool) ($request['static'] ?? false), $request['model'] ?? null),
                 'resolve' => ['class' => self::resolve($class)],
+                'class_doc' => self::classDoc($class),
                 default => throw new \InvalidArgumentException('Unknown op: '.($request['op'] ?? 'none')),
             };
         } catch (\Throwable $e) {
@@ -147,12 +148,33 @@ final class Introspect
 
     private static function method(\ReflectionMethod $method, bool $static, string $name = '', int $skip = 0): array
     {
-        return self::item($name !== '' ? $name : $method->getName(), 'method', self::signature($method, $skip), self::summary($method->getDocComment()), $static);
+        [$summary, $description] = self::docParts($method->getDocComment());
+
+        return self::item($name !== '' ? $name : $method->getName(), 'method', self::signature($method, $skip), $summary, $static, $description);
     }
 
-    private static function item(string $name, string $kind, ?string $detail, ?string $doc, bool $static): array
+    private static function item(string $name, string $kind, ?string $detail, ?string $doc, bool $static, ?string $description = null): array
     {
-        return ['name' => $name, 'kind' => $kind, 'detail' => $detail, 'doc' => $doc, 'static' => $static];
+        $item = ['name' => $name, 'kind' => $kind, 'detail' => $detail, 'doc' => $doc, 'static' => $static];
+
+        return $description === null ? $item : $item + ['description' => $description];
+    }
+
+    private static function classDoc(string $class): array
+    {
+        $fqcn = self::resolve($class) ?? throw new \RuntimeException("Class not found: {$class}");
+        $ref = new \ReflectionClass($fqcn);
+        $kind = match (true) {
+            $ref->isInterface() => 'interface',
+            $ref->isTrait() => 'trait',
+            $ref->isEnum() => 'enum',
+            $ref->isAbstract() => 'abstract class',
+            $ref->isFinal() => 'final class',
+            default => 'class',
+        };
+        [$doc, $description] = self::docParts($ref->getDocComment());
+
+        return ['class' => $fqcn, 'kind' => $kind, 'doc' => $doc, 'description' => $description];
     }
 
     public static function signature(\ReflectionFunctionAbstract $function, int $skip = 0): string
@@ -177,24 +199,35 @@ final class Introspect
 
     private static function summary(string|false $doc): ?string
     {
+        return self::docParts($doc)[0];
+    }
+
+    /** The docblock's first paragraph and the one after it (shortened), before any tag. */
+    private static function docParts(string|false $doc): array
+    {
         if ($doc === false) {
-            return null;
+            return [null, null];
         }
-        $lines = [];
+        $paragraphs = [[]];
         foreach (preg_split('/\R/', $doc) as $line) {
             $line = trim(preg_replace('#^\s*(/\*\*|\*/|\*)#', '', $line));
             if (str_starts_with($line, '@')) {
                 break;
             }
-            if ($line === '' && $lines !== []) {
-                break;
+            if ($line === '' && end($paragraphs) !== []) {
+                if (count($paragraphs) === 2) {
+                    break;
+                }
+                $paragraphs[] = [];
             }
             if ($line !== '' && $line !== '/') {
-                $lines[] = rtrim($line, '*/ ');
+                $paragraphs[count($paragraphs) - 1][] = rtrim($line, '*/ ');
             }
         }
+        $text = static fn (int $i) => ($paragraphs[$i] ?? []) === [] ? null : implode(' ', $paragraphs[$i]);
+        $description = $text(1);
 
-        return $lines === [] ? null : implode(' ', $lines);
+        return [$text(0), $description === null ? null : mb_strimwidth($description, 0, 300, '…')];
     }
 
     /** `@method static` tags on a facade (signatures for methods the root may not reveal). */
