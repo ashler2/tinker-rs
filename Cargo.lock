@@ -7198,6 +7198,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tinker-core",
+ "tree-sitter-php",
 ]
 
 [[package]]

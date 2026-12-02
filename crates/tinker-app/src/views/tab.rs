@@ -225,6 +225,7 @@ impl Tab {
         let completions: SharedIndex =
             Rc::new(RefCell::new(Arc::new(Index::new(sources::keywords()))));
         let completion_session = SharedSession::default();
+        register_php_grammar();
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx)
                 .language("php")
@@ -1569,6 +1570,26 @@ impl Tab {
 }
 
 /// `Run ⌘R`, or just `Run` when the command is unbound.
+/// Swaps gpui-kit's PHP grammar, which needs a leading `<?php` to see any PHP, for the
+/// PHP-only one, where the tag is optional as it is in a tab.
+pub fn register_php_grammar() {
+    use gpui_kit::component::highlighter::{LanguageConfig, LanguageRegistry};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        LanguageRegistry::singleton().register(
+            "php",
+            &LanguageConfig::new(
+                "php",
+                tree_sitter_php::LANGUAGE_PHP_ONLY.into(),
+                Vec::new(),
+                tree_sitter_php::HIGHLIGHTS_QUERY,
+                "",
+                "",
+            ),
+        );
+    });
+}
+
 fn with_key(label: &str, command: &str, cx: &App) -> String {
     let key = crate::app::shortcut(command, cx);
     if key.is_empty() {

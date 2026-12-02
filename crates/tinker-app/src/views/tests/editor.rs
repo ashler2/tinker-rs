@@ -315,3 +315,43 @@ fn hovering_a_documented_method_shows_its_docblock(cx: &mut TestAppContext) {
     let text = hover_at(&h, cx, "$b = new Box;", 0, 10);
     assert_eq!(text, "```php\nclass Box\n```\n\nA box.");
 }
+
+fn same_color(actual: Option<gpui_kit::Hsla>, expected: gpui_kit::Hsla) -> bool {
+    actual.is_some_and(|actual| {
+        let (a, e) = (gpui_kit::Rgba::from(actual), gpui_kit::Rgba::from(expected));
+        [a.r - e.r, a.g - e.g, a.b - e.b]
+            .iter()
+            .all(|d| d.abs() < 0.01)
+    })
+}
+
+#[gpui_kit::test]
+fn php_is_highlighted_in_the_frame_hues_without_an_opening_tag(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::component::highlighter::SyntaxHighlighter;
+    use tinker_core::storage::ThemeChoice;
+    let Some(h) = open(cx) else { return };
+    let code = "$user = User::where('active', true)->first(); // note\n";
+    let rope = gpui_kit::base::input::Rope::from_str(code);
+    let mut highlighter = SyntaxHighlighter::new("php");
+    highlighter.update(None, &rope, None);
+    for choice in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let (palette, theme) = h.with_window(cx, |window, cx| {
+            crate::theme::apply(choice, 13., window, cx);
+            (crate::theme::tokens(cx), cx.theme().highlight_theme.clone())
+        });
+        let styles = highlighter.styles(&(0..code.len()), &*theme);
+        let color = |needle: &str| {
+            let at = code.find(needle).unwrap();
+            styles
+                .iter()
+                .find(|(range, _)| range.contains(&at))
+                .and_then(|(_, style)| style.color)
+        };
+        assert!(same_color(color("User"), palette.syn_cls), "{choice:?}");
+        assert!(same_color(color("'active'"), palette.syn_str), "{choice:?}");
+        assert!(same_color(color("true"), palette.syn_num), "{choice:?}");
+        assert!(same_color(color("// note"), palette.subtle), "{choice:?}");
+        assert!(same_color(color("first"), palette.fg), "{choice:?}");
+    }
+}

@@ -1,6 +1,7 @@
 //! Design tokens (`design/iteration-2/NOTES.md`) and their mapping onto the gpui-kit theme.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::highlighter::{HighlightTheme, SyntaxColors};
 use gpui_kit::component::{Icon, Theme, ThemeMode};
 use gpui_kit::*;
 use tinker_core::storage::ThemeChoice;
@@ -46,6 +47,10 @@ pub struct Palette {
     pub v_num: Hsla,
     pub v_bool: Hsla,
     pub v_null: Hsla,
+    pub syn_kw: Hsla,
+    pub syn_cls: Hsla,
+    pub syn_str: Hsla,
+    pub syn_num: Hsla,
 }
 
 fn hex(value: u32) -> Hsla {
@@ -85,6 +90,10 @@ impl Palette {
             v_num: hex(0x79c0ff),
             v_bool: hex(0xe59bd7),
             v_null: hex(0xa0a0aa),
+            syn_kw: hex(0xe59bd7),
+            syn_cls: hex(0xe8c07a),
+            syn_str: hex(0x9ad48a),
+            syn_num: hex(0x79c0ff),
         }
     }
 
@@ -120,6 +129,10 @@ impl Palette {
             v_num: hex(0x0b5cad),
             v_bool: hex(0xa3307e),
             v_null: hex(0x5c5c66),
+            syn_kw: hex(0xa3307e),
+            syn_cls: hex(0x8a5a00),
+            syn_str: hex(0x1a7f37),
+            syn_num: hex(0x0b5cad),
         }
     }
 }
@@ -166,6 +179,72 @@ pub fn tone_color(tone: crate::value_tree::Tone, palette: &Palette) -> Hsla {
         Tone::Bool => palette.v_bool,
         Tone::Null => palette.v_null,
     }
+}
+
+fn css(color: Hsla) -> String {
+    let c = Rgba::from(color);
+    let byte = |v: f32| (v * 255.).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        byte(c.r),
+        byte(c.g),
+        byte(c.b),
+        byte(c.a)
+    )
+}
+
+/// The editor's syntax colours: the frames' `--syn-*` hues, punctuation muted, the rest plain.
+pub fn syntax_colors(p: &Palette) -> SyntaxColors {
+    let plain = serde_json::json!({ "color": css(p.fg) });
+    let muted = serde_json::json!({ "color": css(p.muted) });
+    let kw = serde_json::json!({ "color": css(p.syn_kw) });
+    let cls = serde_json::json!({ "color": css(p.syn_cls) });
+    let string = serde_json::json!({ "color": css(p.syn_str) });
+    let num = serde_json::json!({ "color": css(p.syn_num) });
+    let comment = serde_json::json!({ "color": css(p.subtle), "font_style": "italic" });
+    serde_json::from_value(serde_json::json!({
+        "attribute": cls,
+        "boolean": num,
+        "comment": comment,
+        "comment.doc": comment,
+        "constant": num,
+        "constructor": cls,
+        "embedded": plain,
+        "enum": cls,
+        "function": plain,
+        "keyword": kw,
+        "label": plain,
+        "number": num,
+        "operator": muted,
+        "preproc": muted,
+        "property": plain,
+        "punctuation": muted,
+        "punctuation.bracket": muted,
+        "punctuation.delimiter": muted,
+        "punctuation.special": muted,
+        "string": string,
+        "string.escape": kw,
+        "string.regex": string,
+        "string.special": string,
+        "string.special.symbol": string,
+        "tag": muted,
+        "type": cls,
+        "variable": plain,
+        "variable.special": kw,
+        "variant": cls,
+    }))
+    .expect("syntax colours deserialize")
+}
+
+pub fn highlight_theme(p: &Palette) -> HighlightTheme {
+    let base = if p.dark {
+        HighlightTheme::default_dark()
+    } else {
+        HighlightTheme::default_light()
+    };
+    let mut theme = (*base).clone();
+    theme.style.syntax = syntax_colors(p);
+    theme
 }
 
 pub fn icon(name: IconName, size: Pixels) -> Icon {
@@ -253,6 +332,7 @@ pub fn apply(choice: ThemeChoice, mono_font_size: f32, window: &mut Window, cx: 
         c.table_head = p.surface_2;
         c.table_head_foreground = p.muted;
         c.table_row_border = p.border;
+        theme.highlight_theme = std::sync::Arc::new(highlight_theme(&p));
     });
     cx.set_global(ActiveTokens { choice, palette });
 }
@@ -301,6 +381,32 @@ mod tests {
         assert_eq!(value_color(&Node::Float { v: "1.5".into() }, &p), p.v_num);
         assert_eq!(value_color(&Node::Bool { v: true }, &p), p.v_bool);
         assert_eq!(value_color(&Node::Null, &p), p.v_null);
+    }
+
+    #[test]
+    fn syntax_colours_cover_the_php_captures() {
+        for p in [Palette::dark(), Palette::light()] {
+            let colors = super::syntax_colors(&p);
+            for capture in [
+                "keyword",
+                "type",
+                "constructor",
+                "string",
+                "number",
+                "constant.builtin",
+                "comment",
+                "function.method",
+                "variable",
+                "operator",
+                "punctuation.delimiter",
+            ] {
+                assert!(
+                    colors.style(capture).and_then(|s| s.color).is_some(),
+                    "{capture}"
+                );
+            }
+            assert_ne!(colors.style("type"), colors.style("string"));
+        }
     }
 
     #[test]
