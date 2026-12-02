@@ -236,12 +236,19 @@ fn the_key_strip_lists_only_keys_that_apply(cx: &mut TestAppContext) {
     let Some(h) = open(cx) else { return };
     h.run(cx, "<?php\ndump(1);\n[['id' => 1], ['id' => 2]]");
     h.press(cx, "secondary-j");
-    assert_eq!(
-        key_words(&h, cx),
-        [
-            "rows", "columns", "copy row", "cards", "filter", "clear", "editor"
-        ]
+    // Low-priority hints drop out when the platform's font is wider, so only the
+    // must-have ones are pinned.
+    let words = key_words(&h, cx);
+    let table = [
+        "rows", "columns", "copy row", "cards", "filter", "clear", "editor",
+    ];
+    assert!(
+        words.iter().all(|w| table.contains(&w.as_str())),
+        "{words:?}"
     );
+    for must in ["rows", "columns", "copy row", "editor"] {
+        assert!(words.iter().any(|w| w == must), "{must} missing: {words:?}");
+    }
 
     h.press(cx, "[");
     assert_eq!(key_words(&h, cx), ["cards", "editor"], "a tree card");
