@@ -96,6 +96,16 @@ Task 3 (results, hidden masking, Output, error card):
 - The warnings strip counts merged warnings (groups), like the Output tab's "Warnings (n)"; the Output badge is stream lines + groups, amber when there are warnings. Output's find field filters warnings and stream lines; it doesn't highlight.
 - Stream timestamps are local wall-clock time on arrival (`chrono`); stderr lines arrive with the run summary, so they share the finish time.
 - Error card: the code excerpt comes from the editor code, or from the file on disk for local connections only. In App mode vendor frames collapse into one "N vendor frames" row that switches to All. The pin control renders disabled (`pin-{card}`) until Task 4.
+Task 4 (run strip, run records, pins, code-differs):
+- The tab keeps the shown run in `run`/`view` (as before) and the others in `runs: VecDeque<RunRecord>` plus a per-run `ResultView` map; showing a chip swaps them. `viewing` holds a run number, not an index. `RunRecord` has no `events` list: a saved run's events are rebuilt from its `RunState` when saving (Ready, cards, queries, warnings, echo/log lines, error, done). Stderr isn't saved, and restored runs report `ok`, `error` or `boot failed` only.
+- `SavedRun` adds `card` (the pinned card). A pin is per card: the "Pinned run #n" card shows that card's value as plain text (12 lines, then "N more lines"), never revealed; clicking its title shows the whole run. Restored pins aren't shown as the current run; they wait in the strip and above new results.
+- Chip label for a run with no result: "N queries", else "done"; cancelled runs read "cancelled". Time is the run's total; failed runs with no timing show no time.
+- The stale phase ends at the new run's first event other than `Started`/`ready`. Pressing Run while viewing an old run goes back to the latest first, so the dimmed run is always the previous latest. Stale cards are dimmed and their labels start with "stale".
+- Viewing an old run whose code matches the editor shows a plain "Viewing run #n" banner with Back to latest. No "Run #3 code:" line under the cards (K).
+- Re-run #n runs that run's code without touching the editor; the palette row reads "Re-run #2 10:41".
+- Narrow (stacked) shows the 3 newest chips; the strip doesn't otherwise scroll to the current chip.
+- Changing the tab's target or reopening its session cancels a live run but keeps the run history (it used to clear the results).
+
 Task 6 (first run, sandbox, Testbench, palette):
 - First run shows only when no tabs are saved and no project is given; a sandbox tab (with the starter) waits behind the picker so the Sandbox row can show its PHP version, and it is what gets saved if the app quits on the picker. ⌘T, opening a project/connection or picking a row dismisses it.
 - Project rows show the `require.php` constraint (`PHP ^8.2`) instead of a resolved version: no `herd which-php` per project. The group label names the parked folder when all projects share one, else "Found in Herd's parked folders". Five rows, then "Show N more"; `/` opens a search field (fuzzy on the name).

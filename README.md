@@ -13,6 +13,8 @@ Status: MVP.
 - Queries (SQL, bindings, time, editor line), output and warnings panels.
 - Warm worker: the project is booted before you press Run, so a run is mostly your code's own time. Each run gets a fresh process, and a file change in the project boots a new one.
 - Tabs, each with its own project, connection and code, restored on launch.
+- Run strip: each tab keeps its last 10 runs as chips (`#3 10 rows 72 ms`, `cold`, `error`; 3 when stacked). Click one to see that run with its own folds and modes; if the editor has changed since, a banner offers Restore code and Back to latest. While a new run hasn't sent output yet, the previous one stays on screen, dimmed. The palette lists `Re-run #n` for each.
+- Pin a card (pin icon) to keep its run: it stays in the strip, shows above newer runs and is saved with the tab (without `$hidden` values; marked "truncated" when values were cut short).
 - Resizable editor/results split; when the results pane gets narrower than 440 px it stacks under the editor.
 - First run (nothing to restore, no project given): an "Open a project" picker with Sandbox first (Enter boots it), projects found in Herd's parked folders with framework and PHP constraint, Open folder… and Add a Docker or SSH connection. Press `/` to search the list.
 - New sandbox tabs open with commented starter code; the empty results pane offers three plain-PHP examples (click replaces the code, Cmd-click opens a new tab).
