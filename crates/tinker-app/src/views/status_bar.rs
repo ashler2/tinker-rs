@@ -6,12 +6,19 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::StyledExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use tinker_core::runtime::WarmState;
+use tinker_core::transport::{ConnectionKind, Environment};
 
 pub const STATUS_BAR_ID: &str = "status-bar";
+pub const ENV_SEGMENT_ID: &str = "env-segment";
 
 /// Status bar text: what the target is on the left, the last run's cost on the right.
 #[derive(Debug, Default, PartialEq)]
 pub struct Segments {
+    /// Production or staging: the coloured first segment.
+    pub env: Option<Environment>,
+    /// Remote targets: connect round trip minus the runner's own boot time.
+    pub latency: Option<String>,
     pub left: Vec<String>,
     /// The database driver (drawn with an icon after `left`).
     pub database: Option<String>,
@@ -23,9 +30,11 @@ pub struct Segments {
 impl Segments {
     /// Left segments including the database, in display order.
     pub fn left_all(&self) -> Vec<String> {
-        self.left
-            .iter()
-            .cloned()
+        self.env
+            .map(env_label)
+            .map(str::to_owned)
+            .into_iter()
+            .chain(self.left.iter().cloned())
             .chain(self.database.clone())
             .chain(self.migrated.map(migrated_label).map(str::to_owned))
             .collect()
@@ -33,7 +42,10 @@ impl Segments {
 }
 
 pub fn segments(tab: &Tab) -> Segments {
-    let mut out = Segments::default();
+    let mut out = Segments {
+        env: Some(crate::views::guard::tab_env(tab)).filter(|e| *e != Environment::Local),
+        ..Segments::default()
+    };
     if let SessionSlot::Failed(reason) = &tab.session {
         out.left.push(format!("No PHP: {reason}"));
     }
@@ -59,7 +71,36 @@ pub fn segments(tab: &Tab) -> Segments {
     if let Some(done) = &tab.run.done {
         out.right.push(format_bytes(done.memory_peak));
     }
+    if !tab.spec.connection.is_local() {
+        out.latency = latency_ms(tab).map(|ms| format!("{} latency", format_ms(ms)));
+    }
     out
+}
+
+/// Spawn-to-ready time of the last boot minus the runner's own boot: roughly the connection
+/// set-up (ssh handshake, `docker exec`).
+fn latency_ms(tab: &Tab) -> Option<f64> {
+    let warm = tab.session().map(|s| s.warm_state());
+    let (spawn_to_ready, boot_ms) = match warm {
+        Some(WarmState::Ready {
+            spawn_to_ready,
+            ready,
+            ..
+        }) => (spawn_to_ready, ready.boot_ms),
+        _ => {
+            let timings = &tab.run.summary.as_ref()?.timings;
+            (timings.spawn_to_ready?, tab.run.ready.as_ref()?.boot_ms)
+        }
+    };
+    Some((spawn_to_ready.as_secs_f64() * 1000.0 - boot_ms).max(0.0))
+}
+
+fn env_label(env: Environment) -> &'static str {
+    match env {
+        Environment::Production => "production",
+        Environment::Staging => "staging",
+        Environment::Local => "local",
+    }
 }
 
 fn migrated_label(migrated: bool) -> &'static str {
@@ -72,11 +113,39 @@ pub fn status_bar(tab: &Tab, cx: &App) -> impl IntoElement + use<> {
     let label = segments
         .left_all()
         .into_iter()
+        .chain(segments.latency.iter().cloned())
         .chain(segments.right.iter().cloned())
         .collect::<Vec<_>>()
         .join(" | ");
     let segment = |text: String| div().h_flex().h_full().px_3().child(text);
     let mut left = div().h_flex().h_full().min_w_0().overflow_hidden();
+    if let Some(env) = segments.env {
+        let (fg, bg) = match env {
+            Environment::Production => (tokens.prod, tokens.prod_bg),
+            _ => (tokens.staging, tokens.staging_bg),
+        };
+        let icon = match tab.spec.connection.kind {
+            ConnectionKind::Ssh { .. } => IconName::Server,
+            ConnectionKind::Docker { .. } => IconName::Container,
+            ConnectionKind::Local => IconName::Laptop,
+        };
+        left = left.child(
+            div()
+                .id(ENV_SEGMENT_ID)
+                .test_support()
+                .aria_label(env_label(env))
+                .h_flex()
+                .h_full()
+                .px_3()
+                .gap_1p5()
+                .bg(bg)
+                .text_color(fg)
+                .font_medium()
+                .child(theme::icon(icon, theme::ICON))
+                .child(env_label(env))
+                .into_any_element(),
+        );
+    }
     for text in segments.left {
         left = left.child(segment(text));
     }
@@ -113,7 +182,7 @@ pub fn status_bar(tab: &Tab, cx: &App) -> impl IntoElement + use<> {
         );
     }
     let mut right = div().h_flex().h_full().gap_4().px_3().flex_shrink_0();
-    for text in segments.right {
+    for text in segments.latency.into_iter().chain(segments.right) {
         right = right.child(text);
     }
     div()

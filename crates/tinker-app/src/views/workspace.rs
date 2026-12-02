@@ -87,6 +87,11 @@ pub struct Workspace {
     pub first_run: Option<crate::views::first_run::FirstRun>,
     pub sidebar: bool,
     pub sidebar_search: Entity<InputState>,
+    /// The confirm open before a staging/production run.
+    pub guard: Option<crate::views::guard::GuardState>,
+    /// Connections that have run since launch (the first run per connection gets a sheet).
+    pub guard_ledger: std::collections::HashSet<String>,
+    pub switcher: Option<crate::views::switcher::Switcher>,
     focus: FocusHandle,
     window_title: String,
     save_task: Option<Task<()>>,
@@ -177,6 +182,9 @@ impl Workspace {
             first_run: None,
             sidebar: false,
             sidebar_search,
+            guard: None,
+            guard_ledger: Default::default(),
+            switcher: None,
             focus: cx.focus_handle(),
             window_title: String::new(),
             save_task: None,
@@ -229,6 +237,11 @@ impl Workspace {
                 TabEvent::HistoryRecorded => {
                     if this.sidebar && this.active_tab() == tab {
                         this.refresh_lists(cx);
+                    }
+                }
+                TabEvent::RunRequested => {
+                    if this.active_tab() == tab {
+                        this.request_run(false, window, cx);
                     }
                 }
                 TabEvent::OpenInNewTab(code) => {
@@ -334,7 +347,11 @@ impl Workspace {
 
     fn tab_edited(&mut self, tab: Entity<Tab>, cx: &mut Context<Self>) {
         self.schedule_save(cx);
-        let local = tab.read(cx).spec.connection.is_local();
+        let local = {
+            let tab = tab.read(cx);
+            tab.spec.connection.is_local()
+                && crate::views::guard::tab_env(tab) == tinker_core::transport::Environment::Local
+        };
         if !self.settings.auto_run || !local {
             return;
         }
@@ -905,7 +922,11 @@ impl Render for Workspace {
         let tab = self.active_tab().clone();
         let title = {
             let tab = tab.read(cx);
-            crate::views::header::title_for(&tab.spec, tab.title.as_deref())
+            crate::views::header::title_for(
+                &tab.spec,
+                tab.title.as_deref(),
+                crate::views::guard::tab_env(tab),
+            )
         };
         if title != self.window_title {
             window.set_window_title(&title);
@@ -920,16 +941,31 @@ impl Render for Workspace {
         {
             self.dialog_closed(panel, window, cx);
         }
-        let main = self
-            .render_first_run(cx)
-            .unwrap_or_else(|| tab.clone().into_any_element());
-        body = body.child(div().flex_1().min_w_0().h_full().child(main));
+        let (main, edge) = match self.render_first_run(cx) {
+            Some(first_run) => (first_run, None),
+            None => {
+                let env = crate::views::guard::tab_env(tab.read(cx));
+                let edge = crate::views::guard::env_edge(env, &crate::theme::tokens(cx));
+                (tab.clone().into_any_element(), edge)
+            }
+        };
+        body = body.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(main)
+                .children(edge),
+        );
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Run, _, cx| this.with_tab(cx, Tab::run)))
+            .on_action(cx.listener(|this, _: &Run, window, cx| this.request_run(false, window, cx)))
             .on_action(
-                cx.listener(|this, _: &RunSelection, _, cx| this.with_tab(cx, Tab::run_selection)),
+                cx.listener(|this, _: &RunSelection, window, cx| {
+                    this.request_run(true, window, cx)
+                }),
             )
             .on_action(cx.listener(|this, _: &CancelRun, _, cx| this.with_tab(cx, Tab::cancel)))
             .on_action(cx.listener(|this, _: &ClearOutput, _, cx| this.with_tab(cx, Tab::clear)))
@@ -1008,6 +1044,8 @@ impl Render for Workspace {
             .child(body)
             .child(status_bar(tab.read(cx), cx))
             .children(self.render_palette(cx))
+            .children(self.render_switcher(cx))
+            .children(self.render_guard(cx))
     }
 }
 

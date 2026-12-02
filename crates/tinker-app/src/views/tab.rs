@@ -155,6 +155,8 @@ pub enum TabEvent {
     PinsChanged,
     HistoryRecorded,
     OpenInNewTab(String),
+    /// The Run button: the workspace decides whether to ask first.
+    RunRequested,
 }
 
 /// One editor with its own target, session and results.
@@ -1369,13 +1371,13 @@ pub fn location(spec: &TargetSpec) -> String {
 }
 
 /// The narrow-mode chip standing in for the header's project/connection/PHP control.
-pub fn target_label(spec: &TargetSpec) -> String {
+pub fn target_label(spec: &TargetSpec, env: Environment) -> String {
     let name = if spec.connection.is_local() {
         crate::persist::tab_name(spec, None).0
     } else {
         spec.connection.name.clone()
     };
-    match crate::views::header::environment(spec) {
+    match env {
         Environment::Production => format!("PROD {name}"),
         _ => name,
     }
@@ -1427,7 +1429,11 @@ impl Tab {
             .bg(tokens.bg)
             .text_size(theme::META_TEXT);
         if self.layout == Layout::Stacked {
-            header = header.child(target_chip(&self.spec, &tokens));
+            header = header.child(target_chip(
+                &self.spec,
+                crate::views::guard::tab_env(self),
+                &tokens,
+            ));
         }
         header = header
             .child(
@@ -1473,7 +1479,7 @@ impl Tab {
                     "Run the selection {}",
                     crate::app::shortcut("run_selection", cx)
                 ))
-                .on_click(cx.listener(|tab, _, _, cx| tab.run(cx)))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::RunRequested)))
         };
         header.child(button).into_any_element()
     }
@@ -1572,9 +1578,8 @@ fn with_key(label: &str, command: &str, cx: &App) -> String {
     }
 }
 
-fn target_chip(spec: &TargetSpec, tokens: &theme::Palette) -> AnyElement {
-    let env = crate::views::header::environment(spec);
-    let label = target_label(spec);
+fn target_chip(spec: &TargetSpec, env: Environment, tokens: &theme::Palette) -> AnyElement {
+    let label = target_label(spec, env);
     let name = if spec.connection.is_local() {
         crate::persist::tab_name(spec, None).0
     } else {
@@ -1699,7 +1704,10 @@ mod tests {
         };
         let spec = TargetSpec::connection(connection(ssh, Some(Environment::Production)));
         assert_eq!(location(&spec), "deploy@host:/var/www/html");
-        assert_eq!(target_label(&spec), "PROD prod-web-1");
+        assert_eq!(
+            target_label(&spec, Environment::Production),
+            "PROD prod-web-1"
+        );
     }
 
     #[test]

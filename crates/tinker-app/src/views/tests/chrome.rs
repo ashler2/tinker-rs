@@ -43,7 +43,8 @@ fn the_header_replaces_the_toolbar(cx: &mut TestAppContext) {
     assert!(palette_open(&h, cx));
     h.press(cx, "escape");
     h.click(cx, SEGMENT_CONNECTION_ID);
-    assert_eq!(h.read(cx, |w, _| w.panel), Some(Panel::Connections));
+    let kind = h.read(cx, |w, _| w.switcher.as_ref().map(|s| s.kind));
+    assert_eq!(kind, Some(crate::views::switcher::SwitcherKind::Connection));
 }
 
 #[gpui_kit::test]
@@ -176,7 +177,7 @@ fn opening_a_project_replaces_the_tab_session(cx: &mut TestAppContext) {
     });
 
     h.click(cx, SEGMENT_PROJECT_ID);
-    h.click(cx, SANDBOX_ID);
+    h.click(cx, crate::views::switcher::PROJ_SANDBOX_ID);
     h.wait_for(cx, |tab| {
         tab.session().is_some_and(|s| s.info().project.is_none())
     });
@@ -469,7 +470,11 @@ fn the_status_bar_splits_target_and_run_cost(cx: &mut TestAppContext) {
 
     let title = h.read(cx, |w, cx| {
         let tab = w.active_tab().read(cx);
-        crate::views::header::title_for(&tab.spec, tab.title.as_deref())
+        crate::views::header::title_for(
+            &tab.spec,
+            tab.title.as_deref(),
+            crate::views::guard::tab_env(tab),
+        )
     });
     assert_eq!(title, "laravel");
 }

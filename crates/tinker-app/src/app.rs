@@ -159,6 +159,8 @@ pub const ICONS: &[IconName] = &[
     IconName::TriangleAlert,
     IconName::ExternalLink,
     IconName::Undo2,
+    IconName::CircleCheck,
+    IconName::RefreshCw,
 ];
 
 /// gpui-kit's default icons plus [`ExtraIcons`].
@@ -202,6 +204,8 @@ impl Global for Shortcuts {}
 pub fn bind_keys(cx: &mut App, storage: &Storage) {
     let overrides = storage.settings().shortcuts;
     crate::keymap::bind(cx, &overrides);
+    crate::views::guard::bind_keys(cx);
+    crate::views::switcher::bind_keys(cx);
     cx.set_global(Shortcuts(overrides));
 }
 

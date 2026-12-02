@@ -3,8 +3,9 @@
 use crate::app::*;
 use crate::persist::tab_name;
 use crate::theme::{self, Palette};
+use crate::views::switcher::SwitcherKind;
 use crate::views::tab::{Layout, Tab, WorkerState};
-use crate::views::workspace::{NEW_TAB_ID, Panel, Workspace};
+use crate::views::workspace::{NEW_TAB_ID, Workspace};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -37,20 +38,15 @@ pub fn tab_close_id(index: usize) -> ElementId {
     ElementId::Name(format!("tab-close-{index}").into())
 }
 
-/// The target's environment; a connection without one counts as local for now.
-pub fn environment(spec: &TargetSpec) -> Environment {
-    spec.connection.env.unwrap_or(Environment::Local)
-}
-
 /// Native window title: `<project> <connection> PROD`, or just the project for local tabs.
-pub fn title_for(spec: &TargetSpec, title: Option<&str>) -> String {
+pub fn title_for(spec: &TargetSpec, title: Option<&str>, env: Environment) -> String {
     let (name, connection) = tab_name(spec, title);
     let mut title = name;
     if let Some(connection) = connection {
         title.push(' ');
         title.push_str(&connection);
     }
-    if environment(spec) == Environment::Production {
+    if env == Environment::Production {
         title.push_str(" PROD");
     }
     title
@@ -194,7 +190,7 @@ impl Workspace {
     ) -> AnyElement {
         let active = index == self.active;
         let (name, connection) = tab_name(&tab.spec, tab.title.as_deref());
-        let env = environment(&tab.spec);
+        let env = crate::views::guard::tab_env(tab);
         let label = match &connection {
             Some(connection) => format!("{name} {connection}"),
             None => name.clone(),
@@ -343,9 +339,11 @@ impl Workspace {
             tab_name(&tab.spec, None).0,
             IconName::ChevronDown,
             tokens,
-            Some(Box::new(cx.listener(|this, _, window, cx| {
-                this.toggle_panel(Panel::Projects, window, cx)
-            }))),
+            Some(Box::new(cx.listener(
+                |this, event: &ClickEvent, window, cx| {
+                    this.toggle_switcher(SwitcherKind::Project, event.position(), window, cx)
+                },
+            ))),
         );
         let connection = segment(
             SEGMENT_CONNECTION_ID,
@@ -353,9 +351,11 @@ impl Workspace {
             connection_label,
             IconName::ChevronDown,
             tokens,
-            Some(Box::new(cx.listener(|this, _, window, cx| {
-                this.toggle_panel(Panel::Connections, window, cx)
-            }))),
+            Some(Box::new(cx.listener(
+                |this, event: &ClickEvent, window, cx| {
+                    this.toggle_switcher(SwitcherKind::Connection, event.position(), window, cx)
+                },
+            ))),
         );
         let php = if remote {
             segment(
@@ -373,9 +373,11 @@ impl Workspace {
                 php_label(tab),
                 IconName::ChevronDown,
                 tokens,
-                Some(Box::new(cx.listener(|this, _, window, cx| {
-                    this.toggle_panel(Panel::Settings, window, cx)
-                }))),
+                Some(Box::new(cx.listener(
+                    |this, event: &ClickEvent, window, cx| {
+                        this.toggle_switcher(SwitcherKind::Php, event.position(), window, cx)
+                    },
+                ))),
             )
         };
         div()
@@ -518,13 +520,20 @@ mod tests {
             confirm_writes: false,
         };
         assert_eq!(
-            title_for(&TargetSpec::connection(prod), None),
+            title_for(&TargetSpec::connection(prod), None, Environment::Production),
             "shop prod-web-1 PROD"
         );
         assert_eq!(
-            title_for(&TargetSpec::local("/Users/me/Sites/laravel"), None),
+            title_for(
+                &TargetSpec::local("/Users/me/Sites/laravel"),
+                None,
+                Environment::Local
+            ),
             "laravel"
         );
-        assert_eq!(title_for(&TargetSpec::sandbox(), Some("Mine")), "Mine");
+        assert_eq!(
+            title_for(&TargetSpec::sandbox(), Some("Mine"), Environment::Local),
+            "Mine"
+        );
     }
 }
