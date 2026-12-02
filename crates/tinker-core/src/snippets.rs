@@ -80,6 +80,41 @@ pub fn parse(name: &str, text: &str, path: PathBuf, scope: SnippetScope) -> Snip
     }
 }
 
+/// Writes `code` as a new snippet file in `dir` (named after `label`, never overwriting).
+pub fn save(dir: &Path, label: &str, code: &str) -> std::io::Result<PathBuf> {
+    let label = label.trim();
+    let mut stem: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    stem = stem
+        .split('-')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if stem.is_empty() {
+        stem = "snippet".into();
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut path = dir.join(format!("{stem}.php"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem}-{n}.php"));
+        n += 1;
+    }
+    let body = code.trim_start();
+    let body = body.strip_prefix("<?php").unwrap_or(body).trim_start();
+    let label = label.replace("*/", "");
+    std::fs::write(&path, format!("<?php\n/**\n * @label {label}\n */\n{body}"))?;
+    Ok(path)
+}
+
 /// Splits off the first docblock if it is the first thing after `<?php`.
 fn split_docblock(text: &str) -> (&str, String) {
     let (open, rest) = match text.trim_start().strip_prefix("<?php") {
@@ -137,6 +172,25 @@ mod tests {
         assert_eq!(s.label, "plain");
         assert_eq!(s.description, None);
         assert_eq!(s.code, text);
+    }
+
+    #[test]
+    fn saved_snippets_round_trip_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = save(
+            dir.path(),
+            "Latest users!",
+            "<?php\n\nUser::latest()->first();",
+        )
+        .unwrap();
+        let second = save(dir.path(), "Latest users!", "1;").unwrap();
+        assert_eq!(first.file_name().unwrap(), "latest-users.php");
+        assert_eq!(second.file_name().unwrap(), "latest-users-2.php");
+        let loaded = load_dir(dir.path(), SnippetScope::Global);
+        assert_eq!(loaded.len(), 2);
+        let s = loaded.iter().find(|s| s.path == first).unwrap();
+        assert_eq!(s.label, "Latest users!");
+        assert_eq!(s.code, "<?php\n\nUser::latest()->first();");
     }
 
     #[test]

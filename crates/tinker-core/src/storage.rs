@@ -200,6 +200,11 @@ impl Storage {
         self.config_dir.join("snippets")
     }
 
+    /// Where new project snippets are saved.
+    pub fn project_snippets_dir(project: &Path) -> PathBuf {
+        project.join(".tinker-rs/snippets")
+    }
+
     pub fn settings(&self) -> Settings {
         read(&self.config_dir.join("settings.json"))
     }
