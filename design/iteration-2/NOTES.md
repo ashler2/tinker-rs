@@ -129,7 +129,7 @@ Checked on macOS, dark and light: A, B, E, G, J. Screenshots of the built app ar
 
 Matches: the header segments and worker word, the run strip chips, card headers with `model`/`collection(n)` badges, `$hidden` masking and the "+2 hidden" chip, the Queries summary, ×10 N+1 group with fix hint and red write row, the error card, the sidebar's history with stars, the palette (groups, right-aligned shortcuts, prefix footer), the connection switcher (new-tab note, ⌥ switch, Add/Manage), and the light theme.
 
-Differences to fix:
+Differences found (all fixed in the visual-pass commits; re-checked in the rebuilt app, see the sections below for what still differs):
 1. The editor has no syntax colours. The frames colour classes, strings and methods.
 2. The Run button is a white pill in dark mode and a black one in light mode. The frames use a filled violet accent.
 3. A stale error tooltip stays up after an error run: "Error: Call to a member function … on null" floats over the editor header after the code is replaced and re-run successfully. It goes when you click.
