@@ -22,6 +22,8 @@ pub enum WorkerError {
     Boot(Box<ErrorEvent>),
     /// PHP exited before sending the expected event.
     Exited {
+        /// Exit status as text (`exit status: 0`, a crash code, or `unknown status`).
+        status: String,
         stderr: String,
         raw: String,
     },
@@ -37,10 +39,14 @@ impl std::fmt::Display for WorkerError {
                 "boot failed: {}: {}",
                 e.exception.class, e.exception.message
             ),
-            Self::Exited { stderr, raw } => {
+            Self::Exited {
+                status,
+                stderr,
+                raw,
+            } => {
                 write!(
                     f,
-                    "PHP exited unexpectedly: {}{}",
+                    "PHP exited unexpectedly ({status}): {}{}",
                     stderr.trim(),
                     raw.trim()
                 )
@@ -280,10 +286,16 @@ impl Worker {
                 },
                 Ok(Some(line)) => out.push(line),
                 Ok(None) => {
-                    self.reap();
                     break Err(WorkerError::Exited {
+                        status: self.exit_status(),
                         stderr: self.stderr_now(),
-                        raw: out.raw.join("\n"),
+                        raw: out
+                            .raw
+                            .iter()
+                            .chain(&out.invalid)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join("\n"),
                     });
                 }
                 Err(()) => break Err(WorkerError::Timeout),
@@ -358,6 +370,7 @@ impl Worker {
         match end {
             RunEnd::TimedOut => Err(WorkerError::Timeout),
             RunEnd::Exited if out.events.is_empty() => Err(WorkerError::Exited {
+                status: "unknown status".into(),
                 stderr: out.stderr,
                 raw: out.raw.join("\n"),
             }),
@@ -406,14 +419,18 @@ impl Worker {
 
     /// Reaps the process and describes how it ended (exit status and stderr).
     pub(crate) fn exit_report(&mut self) -> String {
+        let status = self.exit_status();
+        format!("{status}; stderr: {}", self.stderr_now().trim())
+    }
+
+    /// Reaps the process (so stderr is complete) and returns its exit status as text.
+    fn exit_status(&mut self) -> String {
         self.reap();
-        let status = self
-            .child
+        self.child
             .lock()
             .ok()
             .and_then(|mut child| child.try_wait().ok().flatten())
-            .map_or_else(|| "unknown status".to_owned(), |s| s.to_string());
-        format!("{status}; stderr: {}", self.stderr_now().trim())
+            .map_or_else(|| "unknown status".to_owned(), |s| s.to_string())
     }
 
     fn stderr_now(&self) -> String {

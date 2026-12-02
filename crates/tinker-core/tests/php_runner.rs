@@ -870,3 +870,49 @@ fn testbench_ready_reports_package_providers() {
     assert_eq!(string_value(out.result().unwrap()), "foo");
     assert!(out.queries().is_empty(), "{:?}", out.queries());
 }
+
+/// PHP standing in for the runner: ignores stdin, writes 64 KiB of stderr, then `stdout`.
+fn fake_runner(php: &Path, stdout: &str, exit: u8) -> Worker {
+    let mut command = std::process::Command::new(php);
+    command.args([
+        "-r",
+        &format!("fwrite(STDERR, str_repeat('x', 65536)); fwrite(STDOUT, {stdout}); exit({exit});"),
+    ]);
+    Worker::spawn(command, &Config::default()).unwrap()
+}
+
+#[test]
+fn boot_error_then_immediate_exit_is_always_a_boot_error() {
+    let Some(php) = php() else {
+        return;
+    };
+    let line = r#""\x1eTRS ".json_encode(['type' => 'error', 'phase' => 'boot', 'fatal' => false, 'exception' => ['class' => 'RuntimeException', 'message' => 'Project directory not found: x', 'code' => '0']])."\n""#;
+    for i in 0..100 {
+        let result = fake_runner(&php, line, 1).wait_ready(TIMEOUT);
+        let Err(WorkerError::Boot(error)) = result else {
+            panic!("iteration {i}: expected boot error, got {result:?}");
+        };
+        assert_eq!(error.exception.message, "Project directory not found: x");
+    }
+}
+
+#[test]
+fn silent_exit_while_booting_reports_status_and_all_stderr() {
+    let Some(php) = php() else {
+        return;
+    };
+    for i in 0..100 {
+        let result = fake_runner(&php, "'partial'", 3).wait_ready(TIMEOUT);
+        let Err(WorkerError::Exited {
+            status,
+            stderr,
+            raw,
+        }) = result
+        else {
+            panic!("iteration {i}: expected exit, got {result:?}");
+        };
+        assert!(status.contains('3'), "{status}");
+        assert_eq!(stderr.len(), 65536, "iteration {i}");
+        assert_eq!(raw, "partial");
+    }
+}

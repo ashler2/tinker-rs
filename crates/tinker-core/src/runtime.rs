@@ -1002,13 +1002,17 @@ fn boot_failure(
             emit(RunEvent::Event(Event::Error(error)));
             (Outcome::BootFailed, String::new())
         }
-        WorkerError::Exited { stderr, raw } => {
+        WorkerError::Exited {
+            status,
+            stderr,
+            raw,
+        } => {
             for line in raw.lines() {
                 emit(RunEvent::Raw(line.to_owned()));
             }
             let first = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
             (
-                Outcome::Failed(format!("PHP exited while booting: {first}")),
+                Outcome::Failed(format!("PHP exited while booting ({status}): {first}")),
                 stderr,
             )
         }
