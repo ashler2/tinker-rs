@@ -47,7 +47,7 @@ One JSON object per line, prefixed with `\x1eTRS ` (record separator + `TRS `). 
 
 | `type` | Fields | When |
 |---|---|---|
-| `ready` | `driver`, `framework` (`{name, version}` or null), `php`, `boot_ms`, `project`, `pid` | Project booted, waiting for `run` |
+| `ready` | `driver`, `framework` (`{name, version}` or null), `database` (default connection `{driver, name}` from config, or null), `php`, `boot_ms`, `project`, `pid` | Project booted, waiting for `run` |
 | `output` | `text` | Captured echo/print output, in order with other events |
 | `dump` | `value` (Node), `label`, `line`, `file`, `file_line` | Each `dump()`/`dd()` argument |
 | `query` | `sql`, `raw_sql`, `bindings` (Nodes), `time_ms`, `connection`, `line` | Each SQL query (Laravel/Testbench) |

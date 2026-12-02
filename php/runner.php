@@ -41,6 +41,7 @@ final class Runner
             $driver = Driver::select($project, $config['driver'] ?? null);
             $driver->boot((string) $project);
             $framework = $driver->framework();
+            $database = $driver->database();
         } catch (\Throwable $e) {
             Io::emit('error', ['phase' => 'boot', 'fatal' => false, 'exception' => Capture::throwable($e)]);
             self::$phase = 'done';
@@ -53,6 +54,7 @@ final class Runner
         Io::emit('ready', [
             'driver' => $driver::name(),
             'framework' => $framework,
+            'database' => $database,
             'php' => PHP_VERSION,
             'boot_ms' => (hrtime(true) - $started) / 1e6,
             'project' => $project,

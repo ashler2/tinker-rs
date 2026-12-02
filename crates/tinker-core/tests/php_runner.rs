@@ -541,6 +541,7 @@ fn closing_stdin_before_run_exits_quietly() {
     let ready = worker.wait_ready(TIMEOUT).unwrap();
     assert_eq!(ready.driver, "bare");
     assert!(ready.framework.is_none());
+    assert!(ready.database.is_none());
     drop(worker);
 }
 
@@ -585,6 +586,9 @@ fn laravel_boots_and_counts_users() {
     let framework = ready.framework.unwrap();
     assert_eq!(framework.name, "Laravel");
     assert!(!framework.version.is_empty());
+    let database = ready.database.unwrap();
+    assert_eq!(database.driver, "sqlite");
+    assert_eq!(database.name.as_deref(), Some("database.sqlite"));
     assert_eq!(out.result(), Some(&int(10)));
 }
 

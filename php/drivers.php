@@ -21,6 +21,23 @@ abstract class Driver
         return null;
     }
 
+    /** Default database connection from config, without connecting. @return array{driver: string, name: ?string}|null */
+    public function database(): ?array
+    {
+        if ($this->app === null || ! $this->app->bound('config')) {
+            return null;
+        }
+        $config = $this->app['config'];
+        $default = $config->get('database.default');
+        $driver = $default === null ? null : $config->get("database.connections.{$default}.driver");
+        if (! is_string($driver)) {
+            return null;
+        }
+        $name = $config->get("database.connections.{$default}.database");
+
+        return ['driver' => $driver, 'name' => is_string($name) ? basename($name) : null];
+    }
+
     /** @return list<class-string<Driver>> */
     public static function all(): array
     {

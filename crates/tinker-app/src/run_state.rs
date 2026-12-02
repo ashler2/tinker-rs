@@ -318,6 +318,7 @@ mod tests {
         Ready {
             driver: "bare".into(),
             framework: None,
+            database: None,
             php: "8.5.0".into(),
             boot_ms: 1.0,
             project: None,

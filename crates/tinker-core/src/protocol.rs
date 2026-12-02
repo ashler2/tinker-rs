@@ -192,11 +192,21 @@ pub enum Event {
 pub struct Ready {
     pub driver: String,
     pub framework: Option<Framework>,
+    /// The default database connection from config (no connection is made).
+    #[serde(default)]
+    pub database: Option<Database>,
     pub php: String,
     /// From runner start to ready (excludes PHP process start-up).
     pub boot_ms: f64,
     pub project: Option<String>,
     pub pid: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Database {
+    pub driver: String,
+    /// Database name (file name for SQLite).
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
