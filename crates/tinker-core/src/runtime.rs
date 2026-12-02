@@ -405,7 +405,8 @@ impl Runtime {
                     "-d".into(),
                     "opcache.enable_cli=1".into(),
                     "-d".into(),
-                    format!("opcache.file_cache={}", dir.display()),
+                    // Quoted so ini parsing doesn't treat `~` in Windows short paths as an operator.
+                    format!("opcache.file_cache=\"{}\"", dir.display()),
                 ]);
             }
             (
