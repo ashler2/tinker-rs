@@ -10,7 +10,8 @@ Status: MVP.
 - Results as cards: one per `dump()` plus the final value, as a collapsible tree or plain text.
 - Table view for lists of models or arrays: sort, filter, copy a row as JSON or the table as CSV. Up to 5000 rows (`max_rows`); longer lists say `showing 5000 of 12000 rows`.
 - Error card with class, message and frames; `file:line` opens your editor.
-- Queries (SQL, bindings, time, editor line), output and warnings panels.
+- Queries tab: summary (count, total, slowest, repeated, writes), Grouped or In order. The same query run repeatedly from one editor line groups as `×N` with an N+1 flag and a fix hint; queries over `slow_query_ms` (100 ms) are marked slow; INSERT/UPDATE/DELETE/TRUNCATE/DDL queries are marked as writes in every environment. The Queries badge turns amber for repeats or slow queries and red when a write ran.
+- Output and warnings panels.
 - Warm worker: the project is booted before you press Run, so a run is mostly your code's own time. Each run gets a fresh process, and a file change in the project boots a new one.
 - Tabs, each with its own project, connection and code, restored on launch.
 - Run strip: each tab keeps its last 10 runs as chips (`#3 10 rows 72 ms`, `cold`, `error`; 3 when stacked). Click one to see that run with its own folds and modes; if the editor has changed since, a banner offers Restore code and Back to latest. While a new run hasn't sent output yet, the previous one stays on screen, dimmed. The palette lists `Re-run #n` for each.
@@ -114,6 +115,19 @@ A connection runs the same code somewhere other than this machine. Nothing is co
 
 - **Docker**: `docker exec -i [-u user] <container> php ...`. Set the container, the project path inside it and optionally the PHP binary.
 - **SSH**: the system `ssh`, so `~/.ssh/config`, keys and agents work. Set the host, the remote project path and optionally PHP. Auto-run is always off over SSH.
+
+The header's connection segment lists Local, Docker and SSH connections with their state (connected, connecting with Cancel, failed with the ssh error and Retry). On a tab that has code, picking another connection or project opens a new tab; hold Alt (⌥) to switch the current tab instead.
+
+### Environments and run safety
+
+Each connection has an environment: Local, Staging, Production, or "From APP_ENV" (the default for Docker and SSH: the app's `APP_ENV` decides once the worker boots). Local projects are always local. Staging and production tabs show a coloured tab mark, a 2 px line across both panes and a status-bar segment (red for production, teal for staging).
+
+Before a run, the code is scanned for calls that may write (`update`, `save`, `delete`, `create*`, `insert*`, `sync*`, `truncate`, `DB::statement`, `Schema::drop*`, …), ignoring comments and strings. The scan can't see writes inside your own methods, so it never calls code safe; the Queries tab marks the writes that actually ran.
+
+- **Production**: the first run on a connection after launch shows a sheet with the target, path and app (Enter runs, Esc cancels). Whenever possible writes are detected, a dialog shows the flagged lines and asks you to type the connection name; Cmd+Shift+Enter (or Enter) then runs. There is no "don't ask again", and Cmd+R does nothing while it is open.
+- **Staging**: destructive calls (`truncate`, `forceDelete`, `DB::statement`/`unprepared`, `Schema::drop*`) ask for the typed name; other writes ask only when the connection's "Confirm writes on staging" is on (off by default).
+- **Local**: never asks.
+- A remote connection whose `APP_ENV` isn't known yet (worker still booting) gets the first-run sheet.
 
 ## Headless smoke runs
 

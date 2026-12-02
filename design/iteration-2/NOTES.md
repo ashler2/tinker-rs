@@ -106,6 +106,16 @@ Task 4 (run strip, run records, pins, code-differs):
 - Narrow (stacked) shows the 3 newest chips; the strip doesn't otherwise scroll to the current chip.
 - Changing the tab's target or reopening its session cancels a live run but keeps the run history (it used to clear the results).
 
+Task 5 (environments, run guard, switcher, Queries):
+- The typed confirm asks for the connection's name (what the tab shows), not the SSH host. The guard ledger is keyed by connection name.
+- `WarmState::Ready` carries the worker's boot `ready`, so APP_ENV, Laravel/PHP versions for the sheet and the latency estimate are known before the first run. A Docker/SSH connection with no env whose APP_ENV isn't known yet (worker still booting or failed) gets the first-run sheet. The env setting is only in the connection form; local projects are always local.
+- The light sheet also serves staging with "Confirm writes" on (it then shows the possible writes). Enter in the typed field also confirms once the name matches; ⌘⇧↵ is bound only in the `GuardDialog` context.
+- The prod/staging edge is drawn by the workspace across the top of the tab area (both panes).
+- Popovers are workspace overlays anchored at the click, not gpui-kit `Popover`. The new-tab-on-switch rule applies to the project and connection popovers; the palette (↵ switches, ⌘↵ new tab), the Connections dialog rows and the narrow target chip (still opens the dialogs) keep their behaviour. The PHP popover is local only (version, binary, where it came from, PHP settings…).
+- Connection states come from tabs open on that connection (failure wins, then connecting); a connection with no open tab shows none, and Docker rows don't show the container's own state. Cancel discards the booting warm worker; Retry reopens every tab on the connection.
+- Queries: Grouped/In order is app-wide, "Show N more" is per tab and group. Group children show their full SQL with bindings rather than only the differing binding. The fix hint is one of two generic lines (counts → `whereIn(…)->groupBy(…)`, rows → `whereIn(…)`/`with(…)`). Slow uses the `slow_query_ms` setting (no field in the Settings dialog).
+- Remote latency = last boot's spawn-to-ready minus the runner's `boot_ms`, so it includes remote PHP start-up. Not covered by a headless test.
+
 Task 6 (first run, sandbox, Testbench, palette):
 - First run shows only when no tabs are saved and no project is given; a sandbox tab (with the starter) waits behind the picker so the Sandbox row can show its PHP version, and it is what gets saved if the app quits on the picker. ⌘T, opening a project/connection or picking a row dismisses it.
 - Project rows show the `require.php` constraint (`PHP ^8.2`) instead of a resolved version: no `herd which-php` per project. The group label names the parked folder when all projects share one, else "Found in Herd's parked folders". Five rows, then "Show N more"; `/` opens a search field (fuzzy on the name).
