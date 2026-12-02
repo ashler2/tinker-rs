@@ -209,6 +209,34 @@ pub struct Ready {
     pub boot_ms: f64,
     pub project: Option<String>,
     pub pid: u32,
+    /// Laravel's `app()->environment()` (`local`, `staging`, `production`...).
+    #[serde(default)]
+    pub app_env: Option<String>,
+    /// The default database connection, from config (not connected).
+    #[serde(default)]
+    pub database: Option<Database>,
+    /// Set by the Testbench driver.
+    #[serde(default)]
+    pub testbench: Option<TestbenchInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Database {
+    /// `sqlite`, `mysql`, `pgsql`...
+    pub driver: String,
+    /// Database name; the file name for SQLite paths.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestbenchInfo {
+    pub version: String,
+    /// Loaded service providers outside `Illuminate\`, `Orchestra\` and `App\` (the package's own).
+    pub providers: Vec<String>,
+    /// Whether the `migrations` table exists; `None` without a usable database.
+    #[serde(default)]
+    pub migrated: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -322,6 +322,9 @@ mod tests {
             boot_ms: 1.0,
             project: None,
             pid: 1,
+            app_env: None,
+            database: None,
+            testbench: None,
         }
     }
 

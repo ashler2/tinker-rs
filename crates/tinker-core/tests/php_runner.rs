@@ -803,3 +803,70 @@ fn laravel_log_messages_are_events() {
         ]
     );
 }
+
+fn testbench_fixture() -> Option<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fixtures/testbench");
+    if dir.join("vendor/autoload.php").exists() {
+        Some(dir.canonicalize().unwrap())
+    } else {
+        eprintln!("skipping: Testbench fixture missing, run scripts/make-testbench-fixture.sh");
+        None
+    }
+}
+
+#[test]
+fn laravel_ready_reports_env_and_database() {
+    let (Some(php), Some(project)) = (php(), fixture()) else {
+        return;
+    };
+    let config = Config {
+        project: Some(project.display().to_string()),
+        ..Config::default()
+    };
+    let (ready, _) = run_once(&php, &config, "1", TIMEOUT).unwrap();
+    assert_eq!(ready.app_env.as_deref(), Some("local"));
+    let database = ready.database.expect("database");
+    assert_eq!(database.driver, "sqlite");
+    assert_eq!(database.name.as_deref(), Some("database.sqlite"));
+    assert!(ready.testbench.is_none());
+}
+
+#[test]
+fn plain_ready_has_no_app_info() {
+    let Some(php) = php() else {
+        return;
+    };
+    let (ready, _) = run_once(&php, &Config::default(), "1", TIMEOUT).unwrap();
+    assert_eq!(
+        (ready.app_env, ready.database, ready.testbench),
+        (None, None, None)
+    );
+}
+
+#[test]
+fn testbench_ready_reports_package_providers() {
+    let (Some(php), Some(project)) = (php(), testbench_fixture()) else {
+        return;
+    };
+    let config = Config {
+        project: Some(project.display().to_string()),
+        ..Config::default()
+    };
+    let (ready, out) = run_once(&php, &config, "app('fixture.foo')", TIMEOUT).unwrap();
+    assert_eq!(ready.driver, "testbench");
+    assert_eq!(ready.framework.unwrap().name, "Laravel");
+    assert_eq!(ready.app_env.as_deref(), Some("testing"));
+    assert_eq!(ready.database.unwrap().driver, "sqlite");
+    let testbench = ready.testbench.expect("testbench");
+    assert!(!testbench.version.is_empty());
+    assert!(
+        testbench
+            .providers
+            .contains(&"Fixture\\FooServiceProvider".into()),
+        "{:?}",
+        testbench.providers
+    );
+    assert!(testbench.migrated.is_some());
+    assert_eq!(string_value(out.result().unwrap()), "foo");
+    assert!(out.queries().is_empty(), "{:?}", out.queries());
+}

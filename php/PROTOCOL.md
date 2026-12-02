@@ -47,7 +47,7 @@ One JSON object per line, prefixed with `\x1eTRS ` (record separator + `TRS `). 
 
 | `type` | Fields | When |
 |---|---|---|
-| `ready` | `driver`, `framework` (`{name, version}` or null), `php`, `boot_ms`, `project`, `pid` | Project booted, waiting for `run` |
+| `ready` | `driver`, `framework` (`{name, version}` or null), `php`, `boot_ms`, `project`, `pid`, `app_env`, `database`, `testbench` | Project booted, waiting for `run` |
 | `output` | `text` | Captured echo/print output, in order with other events |
 | `dump` | `value` (Node), `label`, `line`, `file`, `file_line` | Each `dump()`/`dd()` argument |
 | `query` | `sql`, `raw_sql`, `bindings` (Nodes), `time_ms`, `connection`, `line` | Each SQL query (Laravel/Testbench) |
@@ -59,6 +59,12 @@ One JSON object per line, prefixed with `\x1eTRS ` (record separator + `TRS `). 
 | `done` | `status` (`ok`/`error`/`exit`), `duration_ms`, `memory_peak` | Always last for a run (`exit` = `exit()`/`dd()`) |
 
 A boot failure sends `error` with `phase: "boot"` and exits without `ready`.
+
+**`ready` app info** (null when not Laravel/Testbench or unknown):
+
+- `app_env`: `app()->environment()`.
+- `database`: `{driver, name}` of the default connection, from config only (never connects); `name` is the file name for SQLite paths, `:memory:` as is, or null.
+- `testbench` (Testbench driver only): `{version, providers, migrated}`. `version` = installed `orchestra/testbench` (else `-core`), without `v`; `providers` = loaded service providers outside `Illuminate\`, `Orchestra\` and `App\`; `migrated` = whether the `migrations` table exists, null when that check fails. The Testbench driver's `framework` is `{name: "Laravel", version}`.
 
 **Lines.** `line`/`editor_line` are 1-based lines in the editor text as sent. For code outside the editor, `file` + `line` are set instead. A dump or query from project code gets both: `line` is the editor line that led there.
 
