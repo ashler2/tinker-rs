@@ -8,7 +8,8 @@ use futures::StreamExt;
 use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{
-    Editor, EditorState, InputEvent, InputState, Position, highlight_characters,
+    Editor, EditorState, Enter, Escape, IndentInline, InputEvent, InputState, OutdentInline,
+    Position, highlight_characters,
 };
 use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::*;
@@ -311,6 +312,18 @@ impl Tab {
             let index = Arc::new(building.await);
             let _ = this.update(cx, |tab, _| *tab.completions.borrow_mut() = index);
         }));
+    }
+
+    /// Sends `action` to the open completion menu (Tab accepts like Enter); false when closed.
+    fn route_to_menu(
+        &mut self,
+        action: Box<dyn Action>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.editor.update(cx, |editor, cx| {
+            editor.completion_menu_state().open && editor.route_overlay_action(action, window, cx)
+        })
     }
 
     pub fn session(&self) -> Option<&Arc<Session>> {
@@ -729,9 +742,27 @@ impl Render for Tab {
                     .h_full()
                     .gap_2()
                     .child(
-                        Editor::new(&self.editor)
-                            .text_size(cx.theme().mono_font_size)
-                            .flex_1(),
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .v_flex()
+                            .capture_action(cx.listener(|tab, _: &IndentInline, window, cx| {
+                                let accept = Enter {
+                                    secondary: false,
+                                    shift: false,
+                                };
+                                if tab.route_to_menu(Box::new(accept), window, cx) {
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .capture_action(cx.listener(|tab, _: &OutdentInline, window, cx| {
+                                tab.route_to_menu(Box::new(Escape), window, cx);
+                            }))
+                            .child(
+                                Editor::new(&self.editor)
+                                    .text_size(cx.theme().mono_font_size)
+                                    .flex_1(),
+                            ),
                     )
                     .child(toolbar),
             )

@@ -1010,3 +1010,66 @@ fn unknown_receivers_suggest_nothing(cx: &mut TestAppContext) {
     }
     assert_eq!(completions(&h, cx), None);
 }
+
+#[gpui_kit::test]
+fn tab_accepts_the_highlighted_completion(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "array_ma");
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(items[0].0, "array_map");
+    h.press(cx, "tab");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "array_map");
+    assert_eq!(completions(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn tab_without_a_menu_indents(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    h.press(cx, "tab");
+    cx.run_until_parked();
+    let code = h.code(cx);
+    assert!(!code.is_empty() && code.trim().is_empty(), "{code:?}");
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_menu_and_shift_tab_outdents(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    wait_for_index(&h, cx);
+    h.set_code(cx, "");
+    type_text(&h, cx, "arr");
+    assert!(completions(&h, cx).is_some());
+    h.press(cx, "escape");
+    cx.run_until_parked();
+    assert_eq!(completions(&h, cx), None);
+    assert_eq!(h.code(cx), "arr");
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "arr\n");
+    type_text(&h, cx, "  arr");
+    assert!(completions(&h, cx).is_some());
+    h.press(cx, "shift-tab");
+    cx.run_until_parked();
+    assert_eq!(completions(&h, cx), None);
+    assert_eq!(h.code(cx), "arr\narr");
+}
+
+#[gpui_kit::test]
+fn tab_and_enter_accept_members(cx: &mut TestAppContext) {
+    let Some(h) = laravel_harness(cx) else { return };
+    member_completions(&h, cx, "User::fi");
+    let items = completions(&h, cx).expect("menu open");
+    assert_eq!(items[0].0, "find");
+    h.press(cx, "tab");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "User::find");
+
+    member_completions(&h, cx, "$u = User::first();\n$u->ema");
+    h.press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(h.code(cx), "$u = User::first();\n$u->email");
+}
