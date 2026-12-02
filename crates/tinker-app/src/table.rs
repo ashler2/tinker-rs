@@ -196,7 +196,7 @@ pub fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn filter_matches_are_found_case_insensitively() {
-        assert_eq!(match_ranges("ava.price@acme.test", "@ACME"), [9..14]);
+        assert_eq!(match_ranges("ava.price@acme.test", "@ACME"), vec![9..14]);
         assert!(match_ranges("x", "").is_empty());
         assert_eq!(match_ranges("aXa", "a"), [0..1, 2..3]);
     }
