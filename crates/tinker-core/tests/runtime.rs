@@ -141,6 +141,28 @@ fn warm_hit_then_prewarms_the_next_worker() {
 }
 
 #[test]
+fn watch_worker_reports_booting_then_ready_after_a_run() {
+    let Some(env) = env(fast_options()) else {
+        return;
+    };
+    let session = env.open(None);
+    warm_pid(&session);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    session.watch_worker(move |state| sink.lock().unwrap().push(state));
+    assert!(wait_for(BOOT, || seen.lock().unwrap().len() == 1));
+
+    let report = session.run("<?php 1").wait();
+    assert_eq!(report.summary.outcome, Outcome::Ok);
+    let settled = wait_for(BOOT, || {
+        let seen = seen.lock().unwrap();
+        seen.iter().skip(1).any(|s| *s == WarmState::Booting)
+            && matches!(seen.last(), Some(WarmState::Ready { .. }))
+    });
+    assert!(settled, "{:?}", seen.lock().unwrap());
+}
+
+#[test]
 fn run_while_booting_waits_for_that_worker() {
     let Some(env) = env(fast_options()) else {
         return;

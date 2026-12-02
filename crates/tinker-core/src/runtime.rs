@@ -500,6 +500,7 @@ impl Runtime {
             timeout: Duration::from_secs(settings.run_timeout_secs.max(1)),
             storage: inner.storage.clone(),
             introspection: AtomicBool::new(settings.introspection),
+            closed: Arc::default(),
         })
     }
 }
@@ -533,6 +534,14 @@ pub struct Session {
     timeout: Duration,
     storage: Storage,
     introspection: AtomicBool,
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.pool.changed.notify_all();
+    }
 }
 
 impl Session {
@@ -592,15 +601,43 @@ impl Session {
     }
 
     pub fn warm_state(&self) -> WarmState {
-        match &self.pool.state.lock().unwrap().slot {
-            Slot::Empty => WarmState::Idle,
-            Slot::Booting => WarmState::Booting,
-            Slot::Ready(booted) => WarmState::Ready {
-                pid: booted.ready.pid,
-                spawn_to_ready: booted.spawn_to_ready,
-            },
-            Slot::Failed(error) => WarmState::Failed(error.to_string()),
-        }
+        self.pool.state.lock().unwrap().slot.warm_state()
+    }
+
+    /// Calls `on_change` from a background thread with the current warm state and then with
+    /// every change, until this session is dropped.
+    pub fn watch_worker(&self, mut on_change: impl FnMut(WarmState) + Send + 'static) {
+        let pool = self.pool.clone();
+        let closed = self.closed.clone();
+        thread::Builder::new()
+            .name("tinker-worker-watch".into())
+            .spawn(move || {
+                let mut last = None;
+                loop {
+                    let state = {
+                        let guard = pool.state.lock().unwrap();
+                        let current = guard.slot.warm_state();
+                        if last.as_ref() == Some(&current) && !closed.load(Ordering::SeqCst) {
+                            let guard = pool
+                                .changed
+                                .wait_timeout(guard, Duration::from_secs(1))
+                                .unwrap()
+                                .0;
+                            guard.slot.warm_state()
+                        } else {
+                            current
+                        }
+                    };
+                    if closed.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if last.as_ref() != Some(&state) {
+                        last = Some(state.clone());
+                        on_change(state);
+                    }
+                }
+            })
+            .expect("spawn worker watch thread");
     }
 
     /// Blocks until the warm worker is no longer booting (or `timeout`).
@@ -701,6 +738,20 @@ enum Slot {
     Failed(Box<WorkerError>),
 }
 
+impl Slot {
+    fn warm_state(&self) -> WarmState {
+        match self {
+            Slot::Empty => WarmState::Idle,
+            Slot::Booting => WarmState::Booting,
+            Slot::Ready(booted) => WarmState::Ready {
+                pid: booted.ready.pid,
+                spawn_to_ready: booted.spawn_to_ready,
+            },
+            Slot::Failed(error) => WarmState::Failed(error.to_string()),
+        }
+    }
+}
+
 struct PoolState {
     slot: Slot,
     /// Bumped on discard so a boot that started before it is thrown away.
@@ -735,6 +786,7 @@ impl Pool {
             state.slot = Slot::Booting;
             state.generation
         };
+        self.changed.notify_all();
         let launch = self.launch.clone();
         let spawned = self.spawned.clone();
         let pool = Arc::downgrade(self);
@@ -757,6 +809,7 @@ impl Pool {
             });
         if spawn.is_err() {
             self.state.lock().unwrap().slot = Slot::Empty;
+            self.changed.notify_all();
         }
     }
 
@@ -780,7 +833,10 @@ impl Pool {
                 return Taken::Cancelled;
             }
             match std::mem::replace(&mut state.slot, Slot::Empty) {
-                Slot::Ready(booted) => return Taken::Warm(booted, waited),
+                Slot::Ready(booted) => {
+                    self.changed.notify_all();
+                    return Taken::Warm(booted, waited);
+                }
                 Slot::Booting => {
                     state.slot = Slot::Booting;
                     waited = true;
@@ -790,8 +846,15 @@ impl Pool {
                         .unwrap()
                         .0;
                 }
-                Slot::Failed(error) if waited => return Taken::Failed(error),
-                Slot::Failed(_) | Slot::Empty => return Taken::Cold,
+                Slot::Failed(error) => {
+                    self.changed.notify_all();
+                    return if waited {
+                        Taken::Failed(error)
+                    } else {
+                        Taken::Cold
+                    };
+                }
+                Slot::Empty => return Taken::Cold,
             }
         }
     }
