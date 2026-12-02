@@ -60,6 +60,8 @@ pub struct ConnectionForm {
     pub port: Entity<InputState>,
     pub project_path: Entity<InputState>,
     pub php: Entity<InputState>,
+    pub env: Option<tinker_core::transport::Environment>,
+    pub confirm_writes: bool,
     pub error: Option<String>,
 }
 
@@ -655,6 +657,8 @@ impl Workspace {
             port: field(&input.port, "Port (optional)"),
             project_path: field(&input.project_path, "Project path on the target"),
             php: field(&input.php, "PHP binary (default: php)"),
+            env: input.env,
+            confirm_writes: input.confirm_writes,
             error: None,
         });
         cx.notify();
@@ -673,6 +677,8 @@ impl Workspace {
             port: read(&form.port),
             project_path: read(&form.project_path),
             php: read(&form.php),
+            env: form.env,
+            confirm_writes: form.confirm_writes,
         };
         let others: Vec<Connection> = self
             .connections
@@ -682,13 +688,9 @@ impl Workspace {
             .map(|(_, c)| c.clone())
             .collect();
         match crate::forms::build_connection(&input, &others) {
-            Ok(mut connection) => {
+            Ok(connection) => {
                 let mut all = self.connections.clone();
                 let old = form.editing.and_then(|i| all.get(i).cloned());
-                if let Some(old) = &old {
-                    connection.env = old.env;
-                    connection.confirm_writes = old.confirm_writes;
-                }
                 match form.editing {
                     Some(i) if i < all.len() => all[i] = connection.clone(),
                     _ => all.push(connection.clone()),

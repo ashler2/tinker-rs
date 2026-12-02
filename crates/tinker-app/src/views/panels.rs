@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use tinker_core::runtime::TargetSpec;
-use tinker_core::transport::ConnectionKind;
+use tinker_core::transport::{ConnectionKind, Environment};
 
 pub const PANEL_ID: &str = "panel";
 pub const NOTICE_ID: &str = "panel-notice";
@@ -17,6 +17,16 @@ pub const OPEN_FOLDER_ID: &str = "project-open-folder";
 pub const CONNECTION_LOCAL_ID: &str = "connection-local";
 pub const CONNECTION_SAVE_ID: &str = "connection-save";
 pub const CONNECTION_NEW_ID: &str = "connection-new";
+pub const CONNECTION_CONFIRM_WRITES_ID: &str = "connection-confirm-writes";
+
+pub fn connection_env_id(env: Option<Environment>) -> &'static str {
+    match env {
+        None => "connection-env-auto",
+        Some(Environment::Local) => "connection-env-local",
+        Some(Environment::Staging) => "connection-env-staging",
+        Some(Environment::Production) => "connection-env-production",
+    }
+}
 pub const SETTINGS_SAVE_ID: &str = "settings-save";
 pub const SETTINGS_AUTO_RUN_ID: &str = "settings-auto-run";
 pub const SETTINGS_AUTOCOMPLETE_ID: &str = "settings-autocomplete";
@@ -217,9 +227,53 @@ impl Workspace {
             } else {
                 fields.child(field("User", &form.user, cx))
             };
+            let mut envs = div().h_flex().gap_1();
+            for (env, label) in [
+                (None, "From APP_ENV"),
+                (Some(Environment::Local), "Local"),
+                (Some(Environment::Staging), "Staging"),
+                (Some(Environment::Production), "Production"),
+            ] {
+                let button =
+                    Button::new(connection_env_id(env))
+                        .label(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(form) = &mut this.connection_form {
+                                form.env = env;
+                                cx.notify();
+                            }
+                        }));
+                envs = envs.child(if form.env == env {
+                    button.primary()
+                } else {
+                    button.ghost()
+                });
+            }
             fields = fields
                 .child(field("Project path", &form.project_path, cx))
-                .child(field("PHP binary", &form.php, cx));
+                .child(field("PHP binary", &form.php, cx))
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .child(div().text_sm().child("Environment"))
+                        .child(envs),
+                )
+                .child(
+                    Checkbox::new(CONNECTION_CONFIRM_WRITES_ID)
+                        .label("Confirm writes on staging")
+                        .checked(form.confirm_writes)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            if let Some(form) = &mut this.connection_form {
+                                form.confirm_writes = *checked;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(muted(
+                    "Production asks before the first run and whenever code may write. Staging asks for destructive calls, and for any write with Confirm writes on.",
+                    cx,
+                ));
             if let Some(error) = &form.error {
                 fields = fields.child(error_text("connection-error", error, cx));
             }

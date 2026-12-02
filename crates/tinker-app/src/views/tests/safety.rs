@@ -286,3 +286,27 @@ fn failed_connections_show_stderr_and_retry(cx: &mut TestAppContext) {
     assert!(reopened);
     h.wait_for(cx, |tab| matches!(tab.session, SessionSlot::Failed(_)));
 }
+
+#[gpui_kit::test]
+fn connections_dialog_sets_the_environment(cx: &mut TestAppContext) {
+    use crate::views::panels::{CONNECTION_CONFIRM_WRITES_ID, connection_env_id};
+    let Some(h) = open(cx) else { return };
+    h.press(cx, "secondary-shift-c");
+    h.click(cx, "connection-kind-ssh");
+    let (name, target) = h.read(cx, |w, _| {
+        let form = w.connection_form.as_ref().unwrap();
+        (form.name.clone(), form.target.clone())
+    });
+    h.set_input(cx, move |_| name, "staging-1");
+    h.set_input(cx, move |_| target, "staging.invalid");
+    h.click(cx, connection_env_id(Some(Environment::Staging)));
+    h.click(cx, CONNECTION_CONFIRM_WRITES_ID);
+    h.click(cx, CONNECTION_SAVE_ID);
+    let saved = h.storage().connections();
+    assert_eq!(saved[0].env, Some(Environment::Staging));
+    assert!(saved[0].confirm_writes);
+
+    h.click(cx, connection_env_id(None));
+    h.click(cx, CONNECTION_SAVE_ID);
+    assert_eq!(h.storage().connections()[0].env, None);
+}

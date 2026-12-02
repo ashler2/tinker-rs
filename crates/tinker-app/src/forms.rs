@@ -1,7 +1,7 @@
 //! Validation for the settings and connection forms.
 
 use tinker_core::storage::{ProjectSettings, Settings};
-use tinker_core::transport::{Connection, ConnectionKind};
+use tinker_core::transport::{Connection, ConnectionKind, Environment};
 
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 pub const TIMEOUTS: std::ops::RangeInclusive<u64> = 1..=3600;
@@ -117,6 +117,9 @@ pub struct ConnectionInput {
     pub port: String,
     pub project_path: String,
     pub php: String,
+    /// `None`: follow the app's `APP_ENV`.
+    pub env: Option<Environment>,
+    pub confirm_writes: bool,
 }
 
 impl ConnectionInput {
@@ -125,6 +128,8 @@ impl ConnectionInput {
             name: connection.name.clone(),
             project_path: connection.project_path.clone().unwrap_or_default(),
             php: connection.php.clone().unwrap_or_default(),
+            env: connection.env,
+            confirm_writes: connection.confirm_writes,
             ..Self::default()
         };
         match &connection.kind {
@@ -179,8 +184,8 @@ pub fn build_connection(
         kind,
         project_path: optional(&input.project_path),
         php: optional(&input.php),
-        env: None,
-        confirm_writes: false,
+        env: input.env,
+        confirm_writes: input.confirm_writes,
     };
     connection.transport().map_err(|e| {
         let what = match input.kind {
@@ -289,6 +294,23 @@ mod tests {
         assert!(!ssh.allows_auto_run());
         let round = ConnectionInput::from_connection(&ssh);
         assert_eq!((round.kind, round.port.as_str()), (RemoteKind::Ssh, "2222"));
+
+        let staging = build_connection(
+            &ConnectionInput {
+                env: Some(Environment::Staging),
+                confirm_writes: true,
+                ..round
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(staging.env, Some(Environment::Staging));
+        assert!(staging.confirm_writes);
+        let round = ConnectionInput::from_connection(&staging);
+        assert_eq!(
+            (round.env, round.confirm_writes),
+            (Some(Environment::Staging), true)
+        );
     }
 
     #[test]
