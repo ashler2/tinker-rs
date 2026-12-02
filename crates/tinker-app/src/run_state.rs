@@ -1,10 +1,11 @@
 use crate::plain;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime};
+use crate::persist::SavedRun;
 use tinker_core::protocol::{
-    Done, ErrorEvent, Event, Node, Phase, Query, Ready, StackFrame, Warning,
+    Done, Dump, ErrorEvent, Event, Node, Phase, Query, Ready, StackFrame, Warning,
 };
-use tinker_core::runtime::{Outcome, RunEvent, RunSummary};
+use tinker_core::runtime::{Outcome, RunEvent, RunSummary, Timings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Status {
@@ -357,6 +358,215 @@ impl RunState {
     }
 }
 
+/// One run in a tab's run strip.
+#[derive(Debug, Clone, Default)]
+pub struct RunRecord {
+    pub number: u32,
+    /// The editor code when it ran.
+    pub code: String,
+    pub started_ms: u64,
+    /// Empty while the tab is showing this run (the tab holds its state then).
+    pub state: RunState,
+    /// The pinned card; pinned runs are never evicted and are saved with the tab.
+    pub pinned: Option<usize>,
+    /// Restored from disk with values cut short.
+    pub truncated: bool,
+    /// Has sent an event other than `Started`.
+    pub heard: bool,
+}
+
+impl RunRecord {
+    pub fn new(number: u32, code: String) -> Self {
+        Self {
+            number,
+            code,
+            started_ms: crate::history::now_ms(),
+            state: RunState::running(),
+            ..Self::default()
+        }
+    }
+
+    /// The code's first non-empty line, without `<?php`.
+    pub fn first_line(&self) -> &str {
+        self.code
+            .lines()
+            .map(|l| l.trim().trim_start_matches("<?php").trim())
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+    }
+
+    /// The run as saved, from `state` (its own, or the tab's while shown). Hidden values are
+    /// left out.
+    pub fn to_saved(&self, state: &RunState) -> SavedRun {
+        let mut events = Vec::new();
+        if let Some(ready) = &state.ready {
+            events.push(Event::Ready(ready.clone()));
+        }
+        for card in &state.cards {
+            let value = card.value.without_hidden();
+            events.push(match card.kind {
+                CardKind::Result => Event::Result { value },
+                CardKind::Dump => Event::Dump(Dump {
+                    value,
+                    label: card.label.clone(),
+                    line: card.line,
+                    file: card.file.as_ref().map(|f| f.0.clone()),
+                    file_line: card.file.as_ref().map(|f| f.1),
+                }),
+            });
+        }
+        events.extend(state.queries.iter().cloned().map(Event::Query));
+        events.extend(state.warnings.iter().cloned().map(Event::Warning));
+        for line in &state.stream {
+            match &line.kind {
+                StreamKind::Echo => events.push(Event::Output {
+                    text: format!("{}\n", line.text),
+                }),
+                StreamKind::Log(level) => events.push(Event::Log {
+                    level: level.clone(),
+                    message: line.text.clone(),
+                    channel: None,
+                    line: None,
+                }),
+                StreamKind::Stderr => {}
+            }
+        }
+        events.extend(state.error.clone().map(Event::Error));
+        events.extend(state.done.clone().map(Event::Done));
+        SavedRun {
+            number: self.number,
+            code: self.code.clone(),
+            started_ms: self.started_ms,
+            total_ms: state
+                .summary
+                .as_ref()
+                .map_or(0.0, |s| s.timings.total.as_secs_f64() * 1000.0),
+            warm: state.warm,
+            events,
+            truncated: self.truncated || state.cards.iter().any(|c| is_truncated(&c.value)),
+            card: self.pinned.unwrap_or_default(),
+        }
+    }
+
+    /// A pinned run back from disk.
+    pub fn from_saved(saved: &SavedRun) -> Self {
+        let mut state = RunState::default();
+        for event in &saved.events {
+            state.apply_event(event.clone());
+        }
+        let outcome = match &state.error {
+            Some(error) if error.phase == Phase::Boot => Outcome::BootFailed,
+            Some(_) => Outcome::Error,
+            None => Outcome::Ok,
+        };
+        state.warm = saved.warm;
+        state.summary = Some(RunSummary {
+            outcome,
+            timings: Timings {
+                warm: saved.warm.unwrap_or(true),
+                total: Duration::from_secs_f64(saved.total_ms.max(0.0) / 1000.0),
+                php_ms: state.done.as_ref().map(|d| d.duration_ms),
+                ..Timings::default()
+            },
+            stderr: String::new(),
+            ready: state.ready.clone(),
+        });
+        state.status = Status::Finished;
+        Self {
+            number: saved.number,
+            code: saved.code.clone(),
+            started_ms: saved.started_ms,
+            state,
+            pinned: Some(saved.card),
+            truncated: saved.truncated,
+            heard: true,
+        }
+    }
+}
+
+/// Any part of `node` was cut short by the serialiser.
+pub fn is_truncated(node: &Node) -> bool {
+    let items_cut = |items: &tinker_core::protocol::Items| {
+        items.truncated
+            || items.count > items.items.len()
+            || items.items.iter().any(|i| is_truncated(&i.v))
+    };
+    match node {
+        Node::String { truncated, .. } => *truncated,
+        Node::Array(items) | Node::Collection { items, .. } => items_cut(items),
+        Node::Model {
+            attributes,
+            relations,
+            truncated,
+            ..
+        } => *truncated || attributes.iter().chain(relations).any(|i| is_truncated(&i.v)),
+        Node::Object {
+            props, truncated, ..
+        } => *truncated || props.iter().any(|p| is_truncated(&p.v)),
+        Node::Enum { value: Some(v), .. } => is_truncated(v),
+        _ => false,
+    }
+}
+
+/// What a run chip says after `#n`: `10 rows`, `int`, `13 queries`, `error`, `running`...
+pub fn chip_label(state: &RunState) -> String {
+    if state.is_running() {
+        return "running".into();
+    }
+    match state.outcome() {
+        Some(Outcome::Cancelled) => return "cancelled".into(),
+        Some(Outcome::Ok | Outcome::Exit) | None if state.error.is_none() => {}
+        _ => return "error".into(),
+    }
+    let queries = match state.queries.len() {
+        0 => None,
+        1 => Some("1 query".to_owned()),
+        n => Some(format!("{n} queries")),
+    };
+    let Some(result) = state.result() else {
+        return queries.unwrap_or_else(|| "done".into());
+    };
+    match result {
+        Node::Array(items) | Node::Collection { items, .. } if items.list => match items.count {
+            1 => "1 row".into(),
+            n => format!("{n} rows"),
+        },
+        Node::Null | Node::Bool { .. } if queries.is_some() => queries.unwrap_or_default(),
+        node => type_name(node).into(),
+    }
+}
+
+fn type_name(node: &Node) -> &'static str {
+    match node {
+        Node::Null => "null",
+        Node::Bool { .. } => "bool",
+        Node::Int { .. } => "int",
+        Node::Float { .. } => "float",
+        Node::String { .. } => "string",
+        Node::Array(_) => "array",
+        Node::Collection { .. } => "collection",
+        Node::Model { .. } => "model",
+        Node::Object { .. } | Node::Ref { .. } => "object",
+        Node::Closure { .. } => "closure",
+        Node::Enum { .. } => "enum",
+        Node::DateTime { .. } => "datetime",
+        Node::Resource { .. } => "resource",
+    }
+}
+
+/// A chip's full text: `#3 10 rows 72 ms`, plus `cold` for a cold start.
+pub fn chip_text(number: u32, state: &RunState) -> String {
+    let mut text = format!("#{number} {}", chip_label(state));
+    if let Some(summary) = state.summary.as_ref().filter(|s| !s.timings.total.is_zero()) {
+        text.push(' ');
+        text.push_str(&format_duration(summary.timings.total));
+    }
+    if state.warm == Some(false) && !state.is_running() {
+        text.push_str(" cold");
+    }
+    text
+}
+
 /// The PHP expression a card shows, for "copy path": the argument of a one-argument `dump()`
 /// on its line, or the code's last line for the result; `$value` when it can't tell.
 pub fn card_expression(code: &str, card: &Card) -> String {
@@ -479,8 +689,7 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tinker_core::protocol::{DoneStatus, Dump, Exception};
-    use tinker_core::runtime::Timings;
+    use tinker_core::protocol::{DoneStatus, Exception};
 
     fn ready() -> Ready {
         Ready {
@@ -745,4 +954,148 @@ mod tests {
         assert_eq!(format_bytes(2 * 1024 * 1024), "2.0 MB");
         assert_eq!(format_bytes(4096), "4 KB");
     }
+
+    fn list(count: usize) -> Node {
+        Node::Array(tinker_core::protocol::Items {
+            count,
+            list: true,
+            items: (0..count)
+                .map(|i| tinker_core::protocol::Item {
+                    k: tinker_core::protocol::Key::Int(i as i64),
+                    v: int(i as i64),
+                })
+                .collect(),
+            truncated: false,
+            table: None,
+        })
+    }
+
+    fn query() -> Query {
+        Query {
+            sql: "select 1".into(),
+            raw_sql: None,
+            bindings: vec![],
+            time_ms: 1.0,
+            connection: None,
+            line: None,
+        }
+    }
+
+    fn finished_with(events: Vec<Event>, outcome: Outcome) -> RunState {
+        let mut state = RunState::running();
+        state.apply(RunEvent::Started {
+            warm: true,
+            ready: ready(),
+        });
+        for event in events {
+            state.apply(RunEvent::Event(event));
+        }
+        state.apply(finished(outcome));
+        state
+    }
+
+    fn model_with_secret() -> Node {
+        let item = |k: &str, v: Node| tinker_core::protocol::Item {
+            k: tinker_core::protocol::Key::Str(k.into()),
+            v,
+        };
+        Node::Model {
+            class: "App\\Models\\User".into(),
+            id: 1,
+            exists: true,
+            attributes: vec![item("id", int(1))],
+            relations: vec![],
+            hidden: vec![item(
+                "password",
+                Node::String {
+                    v: "secret-hash".into(),
+                    len: 11,
+                    truncated: false,
+                },
+            )],
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn chip_labels_name_what_the_run_returned() {
+        let result = |value| Event::Result { value };
+        let state = finished_with(vec![result(list(10))], Outcome::Ok);
+        assert_eq!(chip_label(&state), "10 rows");
+        assert_eq!(chip_text(3, &state), "#3 10 rows 12 ms");
+        assert_eq!(
+            chip_label(&finished_with(vec![result(int(4))], Outcome::Ok)),
+            "int"
+        );
+        assert_eq!(
+            chip_label(&finished_with(vec![result(model_with_secret())], Outcome::Ok)),
+            "model"
+        );
+        let object = Node::Object {
+            class: "Foo".into(),
+            id: 2,
+            props: vec![],
+            truncated: false,
+        };
+        assert_eq!(
+            chip_label(&finished_with(vec![result(object)], Outcome::Ok)),
+            "object"
+        );
+        let mut events: Vec<Event> = (0..13).map(|_| Event::Query(query())).collect();
+        events.push(result(Node::Null));
+        assert_eq!(chip_label(&finished_with(events, Outcome::Ok)), "13 queries");
+        assert_eq!(chip_label(&finished_with(vec![], Outcome::Error)), "error");
+        assert_eq!(
+            chip_label(&finished_with(vec![], Outcome::Cancelled)),
+            "cancelled"
+        );
+        assert_eq!(chip_label(&RunState::running()), "running");
+        assert_eq!(chip_text(4, &RunState::running()), "#4 running");
+
+        let mut cold = finished_with(vec![result(list(10))], Outcome::Ok);
+        cold.warm = Some(false);
+        assert_eq!(chip_text(1, &cold), "#1 10 rows 12 ms cold");
+    }
+
+    #[test]
+    fn saved_runs_leave_hidden_values_out_and_note_truncation() {
+        let state = finished_with(
+            vec![
+                Event::Output { text: "hi\n".into() },
+                Event::Result {
+                    value: model_with_secret(),
+                },
+            ],
+            Outcome::Ok,
+        );
+        let record = RunRecord {
+            number: 5,
+            code: "<?php\nUser::first()".into(),
+            pinned: Some(0),
+            ..RunRecord::default()
+        };
+        assert_eq!(record.first_line(), "User::first()");
+        let saved = record.to_saved(&state);
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(!json.contains("secret-hash"), "{json}");
+        assert!(!saved.truncated);
+
+        let restored = RunRecord::from_saved(&saved);
+        assert_eq!(restored.number, 5);
+        assert_eq!(restored.pinned, Some(0));
+        assert_eq!(
+            restored.state.result(),
+            Some(&model_with_secret().without_hidden())
+        );
+        assert_eq!(restored.state.output_text(), "hi\n");
+        assert_eq!(chip_text(5, &restored.state), "#5 model 12 ms");
+
+        let mut cut = list(3);
+        if let Node::Array(items) = &mut cut {
+            items.count = 500;
+        }
+        let state = finished_with(vec![Event::Result { value: cut }], Outcome::Ok);
+        assert!(record.to_saved(&state).truncated);
+    }
+
 }

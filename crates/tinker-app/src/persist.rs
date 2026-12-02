@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use tinker_core::protocol::Event;
 use tinker_core::runtime::{TargetSpec, canonical_project};
 use tinker_core::storage::{Storage, write_atomic};
 use tinker_core::transport::Connection;
@@ -26,6 +27,24 @@ pub struct SavedTab {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned_runs: Vec<SavedRun>,
+}
+
+/// A pinned run kept across launches, without `$hidden` values.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedRun {
+    pub number: u32,
+    pub code: String,
+    pub started_ms: u64,
+    pub total_ms: f64,
+    pub warm: Option<bool>,
+    pub events: Vec<Event>,
+    /// Some value was cut short by the serialiser's limits.
+    pub truncated: bool,
+    /// The pinned card.
+    pub card: usize,
 }
 
 impl SavedTab {
@@ -35,6 +54,7 @@ impl SavedTab {
             connection: (!spec.connection.is_local()).then(|| spec.connection.clone()),
             code: code.to_owned(),
             title: title.map(str::to_owned),
+            pinned_runs: Vec::new(),
         }
     }
 
