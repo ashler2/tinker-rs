@@ -1,24 +1,32 @@
 // No `gpui_kit::*` glob here: with test-support it exports GPUI's `test` macro, which would
 // shadow the built-in `#[test]`.
+use crate::persist::{SavedTab, SavedWorkspace};
 use crate::run_state::Status;
+use crate::views::panels::{
+    CONNECTION_LOCAL_ID, CONNECTION_SAVE_ID, NOTICE_ID, SANDBOX_ID, SETTINGS_SAVE_ID,
+    SNIPPET_SAVE_GLOBAL_ID, row_id,
+};
 use crate::views::result::{ERROR_ID, OUTPUT_ID, RESULT_ID, STATUS_ID, card_id, section_id};
 use crate::views::status_bar::STATUS_BAR_ID;
+use crate::views::tab::SessionSlot;
 use crate::views::tab::{CANCEL_ID, RUN_ID, Section, Tab};
-use crate::views::workspace::Workspace;
+use crate::views::workspace::{NEW_TAB_CODE, Panel, Workspace, tab_close_id, tab_id};
+use gpui_kit::component::Theme;
+use gpui_kit::component::input::InputState;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    App, AppContext, Bounds, Entity, Focusable, Point, TestAppContext, Window, WindowBounds,
-    WindowHandle, WindowOptions, base::Root, px, size,
+    App, AppContext, Bounds, Context, Entity, Focusable, Modifiers, Point, TestAppContext, Window,
+    WindowBounds, WindowHandle, WindowOptions, base::Root, px, size,
 };
 use std::time::{Duration, Instant};
 use tinker_core::detect::PhpDetector;
-use tinker_core::runtime::{Outcome, Runtime, RuntimeOptions, TargetSpec};
+use tinker_core::runtime::{Outcome, Runtime, RuntimeOptions, TargetSpec, canonical_project};
 use tinker_core::storage::Storage;
 
 struct Harness {
     window: WindowHandle<Root>,
     workspace: Entity<Workspace>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Harness {
@@ -85,16 +93,30 @@ fn open(cx: &mut TestAppContext) -> Option<Harness> {
 }
 
 fn open_on(cx: &mut TestAppContext, spec: TargetSpec) -> Option<Harness> {
+    open_with(
+        cx,
+        |_| {},
+        move |runtime, window, cx| Workspace::new(runtime, spec, window, cx),
+    )
+}
+
+/// Opens a window on temp storage, prepared by `setup`, with the workspace `build` makes.
+fn open_with(
+    cx: &mut TestAppContext,
+    setup: impl FnOnce(&Storage),
+    build: impl FnOnce(Runtime, &mut Window, &mut Context<Workspace>) -> Workspace + 'static,
+) -> Option<Harness> {
     if PhpDetector::new().detect(None).is_none() {
         eprintln!("skipping: no PHP found");
         return None;
     }
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let storage = Storage::at(dir.path());
+    let storage = Storage::at(dir.path().join("store"));
+    setup(&storage);
     let (window, workspace) = cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::app::bind_keys(cx);
+        crate::app::bind_keys(cx, &storage);
         let runtime = Runtime::with_options(
             storage,
             RuntimeOptions {
@@ -104,7 +126,7 @@ fn open_on(cx: &mut TestAppContext, spec: TargetSpec) -> Option<Harness> {
         );
         let bounds = Bounds {
             origin: Point::default(),
-            size: size(px(1000.), px(700.)),
+            size: size(px(1200.), px(800.)),
         };
         let (window, workspace) = gpui_kit::open_window(
             WindowOptions {
@@ -112,7 +134,7 @@ fn open_on(cx: &mut TestAppContext, spec: TargetSpec) -> Option<Harness> {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Workspace::new(runtime, spec, window, cx)),
+            |window, cx| cx.new(|cx| build(runtime, window, cx)),
         )
         .expect("open test window");
         (window.downcast::<Root>().expect("Base Root"), workspace)
@@ -120,7 +142,7 @@ fn open_on(cx: &mut TestAppContext, spec: TargetSpec) -> Option<Harness> {
     Some(Harness {
         window,
         workspace,
-        _dir: dir,
+        dir,
     })
 }
 
@@ -217,4 +239,335 @@ fn a_boot_failure_explains_why(cx: &mut TestAppContext) {
     );
     assert!(!label.contains("eval()'d"), "{label}");
     assert_eq!(h.label(cx, STATUS_ID), "Project failed to boot");
+}
+
+impl Harness {
+    fn storage(&self) -> Storage {
+        Storage::at(self.dir.path().join("store"))
+    }
+
+    fn update<R>(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+    ) -> R {
+        let workspace = self.workspace.clone();
+        self.with_window(cx, |window, cx| {
+            workspace.update(cx, |workspace, cx| f(workspace, window, cx))
+        })
+    }
+
+    fn read<R>(&self, cx: &mut TestAppContext, f: impl FnOnce(&Workspace, &App) -> R) -> R {
+        self.workspace
+            .read_with(cx, |workspace, cx| f(workspace, cx))
+    }
+
+    fn code(&self, cx: &mut TestAppContext) -> String {
+        let tab = self.tab(cx);
+        tab.read_with(cx, |tab, cx| tab.code(cx))
+    }
+
+    fn press(&self, cx: &mut TestAppContext, key: &str) {
+        self.with_window(cx, |window, cx| window.press(key, cx));
+    }
+
+    fn click(&self, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) {
+        let id = id.into();
+        self.with_window(cx, |window, cx| window.click(id, cx));
+    }
+
+    fn set_input(
+        &self,
+        cx: &mut TestAppContext,
+        input: impl FnOnce(&Workspace) -> Entity<InputState>,
+        text: &str,
+    ) {
+        let input = self.read(cx, |workspace, _| input(workspace));
+        let text = text.to_owned();
+        self.with_window(cx, |window, cx| {
+            input.update(cx, |input, cx| input.set_value(text, window, cx))
+        });
+    }
+
+    /// Waits in real time for background work (PHP, file writes) until `done` holds.
+    fn wait_until(
+        &self,
+        cx: &mut TestAppContext,
+        mut done: impl FnMut(&mut TestAppContext) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            if done(cx) {
+                self.with_window(cx, |_, _| ());
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn tabs_keep_their_own_code_and_results(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(cx, "<?php\n1 + 1");
+
+    h.press(cx, "secondary-t");
+    assert_eq!(h.read(cx, |w, _| (w.tabs.len(), w.active)), (2, 1));
+    assert_eq!(h.code(cx), NEW_TAB_CODE);
+    assert_eq!(h.label(cx, RESULT_ID), "Press Run to execute the code.");
+    h.run(cx, "<?php\n2 + 3");
+    assert_eq!(h.label(cx, card_id(0)), "Result: 5");
+
+    h.press(cx, "secondary-1");
+    assert_eq!(h.read(cx, |w, _| w.active), 0);
+    assert_eq!(h.code(cx), "<?php\n1 + 1");
+    assert_eq!(h.label(cx, card_id(0)), "Result: 2");
+
+    h.press(cx, "ctrl-tab");
+    assert_eq!(h.read(cx, |w, _| w.active), 1);
+    assert_eq!(h.label(cx, tab_id(1)), "Sandbox");
+    h.set_code(cx, "<?php\n'edited'");
+    assert_eq!(h.label(cx, tab_id(1)), "Sandbox •");
+
+    h.press(cx, "secondary-w");
+    assert_eq!(h.read(cx, |w, _| (w.tabs.len(), w.active)), (1, 0));
+    assert_eq!(h.label(cx, card_id(0)), "Result: 2");
+
+    h.click(cx, tab_close_id(0));
+    assert_eq!(h.read(cx, |w, _| w.tabs.len()), 1);
+    assert_eq!(h.code(cx), NEW_TAB_CODE);
+}
+
+#[gpui_kit::test]
+fn restores_saved_tabs_lazily_and_saves_edits(cx: &mut TestAppContext) {
+    let project = tempfile::tempdir().unwrap();
+    let project_path = project.path().to_owned();
+    let Some(h) = open_with(
+        cx,
+        |storage| {
+            let mut second = SavedTab::new(&TargetSpec::sandbox(), "<?php\n2", None);
+            second.title = Some("Second".into());
+            SavedWorkspace {
+                tabs: vec![
+                    SavedTab::new(&TargetSpec::sandbox(), "<?php\n1", None),
+                    second,
+                ],
+                active: 1,
+                ..SavedWorkspace::default()
+            }
+            .save(storage)
+            .unwrap();
+        },
+        |runtime, window, cx| Workspace::restore(runtime, None, window, cx),
+    ) else {
+        return;
+    };
+    assert_eq!(h.read(cx, |w, _| (w.tabs.len(), w.active)), (2, 1));
+    assert_eq!(h.code(cx), "<?php\n2");
+    assert_eq!(h.label(cx, tab_id(1)), "Second");
+    let first_closed = h.read(cx, |w, cx| {
+        matches!(w.tabs[0].read(cx).session, SessionSlot::Closed)
+    });
+    assert!(first_closed, "inactive tabs open their session on demand");
+
+    h.set_code(cx, "");
+    h.with_window(cx, |window, cx| window.input("<?php 'typed'", cx));
+    h.wait_until(cx, |_| {
+        SavedWorkspace::load(&h.storage()).tabs[1].code == "<?php 'typed'"
+    });
+
+    let storage = h.storage();
+    h.update(cx, |workspace, window, cx| {
+        let runtime = workspace.runtime.clone();
+        *workspace = Workspace::restore(runtime, Some(&project_path), window, cx);
+    });
+    let saved_project = h.read(cx, |w, cx| {
+        (
+            w.tabs.len(),
+            w.active,
+            w.active_tab().read(cx).spec.project.clone(),
+        )
+    });
+    assert_eq!(saved_project.0, 3);
+    assert_eq!(saved_project.1, 2);
+    let canonical = canonical_project(&project_path)
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(saved_project.2.as_deref(), Some(canonical.as_str()));
+    h.wait_until(cx, |_| !storage.recent_projects().is_empty());
+}
+
+#[gpui_kit::test]
+fn opening_a_project_replaces_the_tab_session(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.wait_for(cx, |tab| tab.session().is_some());
+    let before = h
+        .tab(cx)
+        .read_with(cx, |tab, _| tab.session().cloned().unwrap());
+    let project = tempfile::tempdir().unwrap();
+    let path = project.path().to_owned();
+
+    h.update(cx, |workspace, window, cx| {
+        workspace.open_project(&path, false, window, cx)
+    });
+    h.wait_for(cx, |tab| tab.session().is_some());
+
+    let after = h
+        .tab(cx)
+        .read_with(cx, |tab, _| tab.session().cloned().unwrap());
+    assert!(!std::sync::Arc::ptr_eq(&before, &after));
+    let canonical = canonical_project(&path).to_string_lossy().into_owned();
+    assert_eq!(after.info().project.as_deref(), Some(canonical.as_str()));
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(h.label(cx, STATUS_BAR_ID).starts_with(&name));
+    assert_eq!(h.read(cx, |w, _| w.tabs.len()), 1);
+    let storage = h.storage();
+    h.wait_until(cx, |_| {
+        storage.recent_projects().first().map(|r| r.path.as_str()) == Some(canonical.as_str())
+    });
+
+    h.click(cx, Panel::Projects.button_id());
+    h.click(cx, SANDBOX_ID);
+    h.wait_for(cx, |tab| {
+        tab.session().is_some_and(|s| s.info().project.is_none())
+    });
+}
+
+#[gpui_kit::test]
+fn clicking_history_loads_the_code(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.run(cx, "<?php\n40 + 2");
+    let storage = h.storage();
+    h.wait_until(cx, |_| !storage.history(None).is_empty());
+
+    h.set_code(cx, "<?php\n'other'");
+    h.press(cx, "secondary-y");
+    assert_eq!(h.read(cx, |w, _| w.panel), Some(Panel::History));
+    let row = h.label(cx, row_id("history", 0));
+    assert!(row.starts_with("40 + 2 · ok · "), "{row}");
+
+    h.click(cx, row_id("history", 0));
+    assert_eq!(h.code(cx), "<?php\n40 + 2");
+
+    h.with_window(cx, |window, cx| {
+        window.click_with_modifiers(row_id("history", 0), Modifiers::secondary_key(cx), cx)
+    });
+    assert_eq!(h.read(cx, |w, _| (w.tabs.len(), w.active)), (2, 1));
+    assert_eq!(h.code(cx), "<?php\n40 + 2");
+}
+
+#[gpui_kit::test]
+fn snippets_insert_and_save(cx: &mut TestAppContext) {
+    let Some(h) = open_with(
+        cx,
+        |storage| {
+            let dir = storage.global_snippets_dir();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("count.php"),
+                "<?php\n/**\n * @label Count things\n * @description Counts\n */\ncount([1, 2]);",
+            )
+            .unwrap();
+        },
+        |runtime, window, cx| Workspace::new(runtime, TargetSpec::sandbox(), window, cx),
+    ) else {
+        return;
+    };
+    h.set_code(cx, "");
+    h.click(cx, Panel::Snippets.button_id());
+    assert_eq!(h.label(cx, row_id("snippet", 0)), "Count things");
+
+    h.click(cx, row_id("snippet", 0));
+    assert_eq!(h.code(cx), "count([1, 2]);");
+
+    h.set_input(cx, |w| w.snippet_label.clone().unwrap(), "My count");
+    h.click(cx, SNIPPET_SAVE_GLOBAL_ID);
+    let labels: Vec<String> = h.read(cx, |w, _| {
+        w.snippets.iter().map(|s| s.label.clone()).collect()
+    });
+    assert_eq!(labels, ["Count things", "My count"]);
+    assert!(h.label(cx, NOTICE_ID).starts_with("Saved "));
+}
+
+#[gpui_kit::test]
+fn settings_change_font_size_and_validate(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.press(cx, "secondary-,");
+    assert_eq!(h.read(cx, |w, _| w.panel), Some(Panel::Settings));
+
+    h.set_input(
+        cx,
+        |w| w.settings_form.as_ref().unwrap().font_size.clone(),
+        "abc",
+    );
+    h.click(cx, SETTINGS_SAVE_ID);
+    assert!(
+        h.label(cx, row_id("settings-error", 0))
+            .starts_with("Font size")
+    );
+
+    h.set_input(
+        cx,
+        |w| w.settings_form.as_ref().unwrap().font_size.clone(),
+        "18",
+    );
+    h.set_input(
+        cx,
+        |w| w.settings_form.as_ref().unwrap().run_timeout.clone(),
+        "5",
+    );
+    h.click(cx, SETTINGS_SAVE_ID);
+
+    let size = cx.update(|cx| Theme::global(cx).mono_font_size);
+    assert_eq!(size, px(18.));
+    let saved = h.storage().settings();
+    assert_eq!((saved.font_size, saved.run_timeout_secs), (18.0, 5));
+    let timeout = h.tab(cx).read_with(cx, |tab, _| tab.timeout);
+    assert_eq!(timeout, Some(Duration::from_secs(5)));
+    assert_eq!(h.label(cx, NOTICE_ID), "Settings saved.");
+}
+
+#[gpui_kit::test]
+fn connections_are_saved_and_picked_per_tab(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.press(cx, "secondary-shift-c");
+    h.click(cx, "connection-kind-ssh");
+    h.set_input(
+        cx,
+        |w| w.connection_form.as_ref().unwrap().name.clone(),
+        "prod",
+    );
+    h.click(cx, CONNECTION_SAVE_ID);
+    assert_eq!(h.label(cx, "connection-error"), "Enter a host.");
+
+    h.set_input(
+        cx,
+        |w| w.connection_form.as_ref().unwrap().target.clone(),
+        "deploy@example.test",
+    );
+    h.set_input(
+        cx,
+        |w| w.connection_form.as_ref().unwrap().project_path.clone(),
+        "/srv/app",
+    );
+    h.click(cx, CONNECTION_SAVE_ID);
+    let saved = h.storage().connections();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "prod");
+
+    h.click(cx, row_id("connection", 0));
+    let spec = h.tab(cx).read_with(cx, |tab, _| tab.spec.clone());
+    assert_eq!(spec.connection.name, "prod");
+    assert_eq!(h.label(cx, tab_id(0)), "app @ prod");
+
+    h.click(cx, CONNECTION_LOCAL_ID);
+    let local = h
+        .tab(cx)
+        .read_with(cx, |tab, _| tab.spec.connection.is_local());
+    assert!(local);
+    h.click(cx, row_id("connection-delete", 0));
+    assert!(h.storage().connections().is_empty());
 }
