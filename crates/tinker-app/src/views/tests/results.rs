@@ -224,6 +224,66 @@ fn slash_filters_and_escape_clears(cx: &mut TestAppContext) {
     assert_eq!(h.tab(cx).read_with(cx, |tab, _| tab.key_card()), Some(0));
 }
 
+fn resize(h: &Harness, cx: &mut TestAppContext, width: f32) {
+    cx.simulate_window_resize(h.window.into(), size(px(width), px(800.)));
+    for _ in 0..3 {
+        h.with_window(cx, |_, _| ());
+    }
+}
+
+fn bounds(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    id: impl Into<gpui_kit::ElementId>,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    let id = id.into();
+    h.with_window(cx, |window, _| window.find(id).bounds())
+}
+
+#[gpui_kit::test]
+fn a_collection_header_stays_on_one_line_and_folds_its_filter(cx: &mut TestAppContext) {
+    use crate::views::result::{card_element_id, card_head_id, card_toolbar_id, filter_toggle_id};
+    use crate::views::tab::EDITOR_WIDTH;
+    let Some(fixture) = crate::completion::laravel_fixture() else {
+        return;
+    };
+    let Some(h) = open_on(cx, TargetSpec::local(fixture)) else {
+        return;
+    };
+    h.run(cx, "<?php\nApp\\Models\\User::all()");
+    for results in [1000., 600., 520., 460.] {
+        resize(&h, cx, EDITOR_WIDTH.as_f32() + results);
+        let head = bounds(&h, cx, card_head_id(0));
+        let toolbar = bounds(&h, cx, card_toolbar_id(0));
+        let badge = bounds(&h, cx, card_element_id("card-type", 0));
+        let class = bounds(&h, cx, card_element_id("card-class", 0));
+        assert!(head.size.height <= px(32.5), "{results}: {head:?}");
+        assert!(
+            (toolbar.center().y - badge.center().y).abs() < px(1.),
+            "{results}: one row"
+        );
+        assert!(
+            toolbar.right() <= head.right(),
+            "{results}: {toolbar:?} {head:?}"
+        );
+        assert!(class.right() <= toolbar.left(), "{results}");
+        let folded = results < 700.;
+        assert_eq!(h.present(cx, filter_toggle_id(0)), folded, "{results}");
+        if folded {
+            let toggle = bounds(&h, cx, filter_toggle_id(0));
+            assert!(toggle.right() <= toolbar.left(), "{results}: {toggle:?}");
+        }
+    }
+
+    h.click(cx, filter_toggle_id(0));
+    assert!(
+        !h.present(cx, filter_toggle_id(0)),
+        "clicking opens the filter"
+    );
+    h.with_window(cx, |window, cx| window.input("zzz", cx));
+    assert!(h.label(cx, table_id(0)).starts_with("0 of "));
+}
+
 #[gpui_kit::test]
 fn expanding_a_card_hides_the_others_and_escape_comes_back(cx: &mut TestAppContext) {
     use crate::views::result::{BACK_CHIP_ID, card_element_id};

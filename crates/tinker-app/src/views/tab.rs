@@ -1429,6 +1429,24 @@ impl Tab {
         self.layout = next_layout(self.layout, width);
     }
 
+    /// The results pane's width as of the last frame.
+    pub fn results_width(&self, cx: &App) -> Option<Pixels> {
+        let size = self.measured.get()?;
+        Some(match self.layout {
+            Layout::Stacked => size.width,
+            Layout::Side => {
+                size.width
+                    - self
+                        .split
+                        .read(cx)
+                        .sizes()
+                        .first()
+                        .copied()
+                        .unwrap_or(EDITOR_WIDTH)
+            }
+        })
+    }
+
     fn update_layout(&mut self, cx: &mut Context<Self>) {
         let Some(size) = self.measured.get() else {
             return;
@@ -1601,7 +1619,7 @@ impl Tab {
                     tab.results_escape(window, cx);
                 }
             }))
-            .child(result_panel(self, focused, cx))
+            .child(result_panel(self, focused, window, cx))
             .when(focused, |s| {
                 s.child(
                     div()

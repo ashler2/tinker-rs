@@ -290,11 +290,16 @@ fn key_strip(tokens: &Palette, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub fn result_panel(tab: &Tab, focused: bool, cx: &mut Context<Tab>) -> impl IntoElement + use<> {
+pub fn result_panel(
+    tab: &Tab,
+    focused: bool,
+    window: &Window,
+    cx: &mut Context<Tab>,
+) -> impl IntoElement + use<> {
     let tokens = theme::tokens(cx);
     let header = results_header(tab, &tokens, cx);
     let body = match tab.view.section {
-        Section::Result => result_section(tab, cx),
+        Section::Result => result_section(tab, window, cx),
         Section::Queries => vec![crate::views::queries::section(tab, cx)],
         Section::Output => vec![output_section(tab, cx).into_any_element()],
     };
@@ -409,7 +414,7 @@ pub fn leading_children(tab: &Tab) -> usize {
         + usize::from(!run.warnings.is_empty())
 }
 
-fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
+fn result_section(tab: &Tab, window: &Window, cx: &mut Context<Tab>) -> Vec<AnyElement> {
     let run = &tab.run;
     let mut list = crate::views::run_strip::pinned_cards(tab, cx);
     if let Some(error) = &run.error {
@@ -433,11 +438,11 @@ fn result_section(tab: &Tab, cx: &mut Context<Tab>) -> Vec<AnyElement> {
     if let Some(index) = tab.view.expanded.filter(|&i| i < run.cards.len()) {
         return vec![
             back_chip(&tokens, cx),
-            value_card(tab, index, &run.cards[index], cx),
+            value_card(tab, index, &run.cards[index], window, cx),
         ];
     }
     for (index, card) in run.cards.iter().enumerate() {
-        list.push(value_card(tab, index, card, cx));
+        list.push(value_card(tab, index, card, window, cx));
     }
     if run.is_empty() {
         list.push(
@@ -1011,7 +1016,13 @@ fn badge(text: String, tokens: &Palette) -> Div {
         .child(text)
 }
 
-fn mode_button(index: usize, mode: CardMode, current: CardMode, cx: &mut Context<Tab>) -> Button {
+fn mode_button(
+    index: usize,
+    mode: CardMode,
+    current: CardMode,
+    labelled: bool,
+    cx: &mut Context<Tab>,
+) -> Button {
     let (name, label, icon) = match mode {
         CardMode::Tree => ("mode-tree", "Tree", IconName::ListTree),
         CardMode::Table => ("mode-table", "Table", IconName::Table),
@@ -1022,7 +1033,7 @@ fn mode_button(index: usize, mode: CardMode, current: CardMode, cx: &mut Context
         .xsmall()
         .icon(theme::icon(icon, theme::ICON))
         .selected(mode == current);
-    let button = if mode == current {
+    let button = if mode == current && labelled {
         button.label(label)
     } else {
         button.tooltip(label)
@@ -1030,11 +1041,117 @@ fn mode_button(index: usize, mode: CardMode, current: CardMode, cx: &mut Context
     button.on_click(cx.listener(move |tab, _, _, cx| tab.set_card_mode(index, mode, cx)))
 }
 
+/// Width of `text` in the UI font, from glyph advances (no layout needed).
+pub fn text_width(text: &str, size: Pixels, weight: FontWeight, cx: &App) -> Pixels {
+    let mut ui = font(cx.theme().font_family.clone());
+    ui.weight = weight;
+    let system = cx.text_system();
+    let id = system.resolve_font(&ui);
+    text.chars()
+        .filter_map(|c| system.advance(id, size, c).ok())
+        .fold(px(0.), |sum, advance| sum + advance.width)
+}
+
+fn meta_width(text: &str, cx: &App) -> Pixels {
+    text_width(text, theme::META_TEXT, FontWeight::NORMAL, cx)
+}
+
+/// Width the open table filter takes in a card header.
+pub const FILTER_WIDTH: Pixels = px(180.);
+const HEADER_GAP: Pixels = px(8.);
+const ICON_BUTTON: Pixels = px(20.);
+/// An xsmall button's padding, icon and gap around its label.
+const BUTTON_CHROME: Pixels = px(26.);
+/// Results padding, card border and header padding between the pane edge and header content.
+const CARD_INSET: Pixels = px(26.);
+
+/// Widths of a card header's parts, each with its gap; `base` is what always shows.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HeaderParts {
+    pub base: Pixels,
+    pub line: Pixels,
+    pub hidden_label: Pixels,
+    pub mode_label: Pixels,
+    pub count: Pixels,
+    pub filter: bool,
+}
+
+/// What a card header shows. The class name truncates first (it takes what is left); then
+/// these go, in field order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeaderFit {
+    pub filter_open: bool,
+    pub count: bool,
+    pub mode_label: bool,
+    pub hidden_label: bool,
+    pub line: bool,
+}
+
+pub fn fit_header(width: Pixels, parts: &HeaderParts) -> HeaderFit {
+    let mut fit = HeaderFit {
+        filter_open: parts.filter,
+        count: parts.filter,
+        mode_label: true,
+        hidden_label: true,
+        line: true,
+    };
+    let need = |fit: &HeaderFit| {
+        let mut need = parts.base;
+        let optional = [
+            (fit.line, parts.line),
+            (fit.hidden_label, parts.hidden_label),
+            (fit.mode_label, parts.mode_label),
+            (parts.filter && !fit.filter_open && fit.count, parts.count),
+        ];
+        for (shown, width) in optional {
+            if shown {
+                need += width;
+            }
+        }
+        if parts.filter {
+            need += HEADER_GAP
+                + if fit.filter_open {
+                    FILTER_WIDTH
+                } else {
+                    ICON_BUTTON
+                };
+        }
+        need
+    };
+    let steps: [fn(&mut HeaderFit); 5] = [
+        |f| f.filter_open = false,
+        |f| f.count = false,
+        |f| f.mode_label = false,
+        |f| f.hidden_label = false,
+        |f| f.line = false,
+    ];
+    for step in steps {
+        if need(&fit) <= width {
+            break;
+        }
+        step(&mut fit);
+    }
+    fit
+}
+
+pub fn filter_toggle_id(card: usize) -> ElementId {
+    card_element_id("filter-toggle", card)
+}
+
+pub fn card_head_id(card: usize) -> ElementId {
+    card_element_id("card-head", card)
+}
+
+pub fn card_toolbar_id(card: usize) -> ElementId {
+    card_element_id("card-toolbar", card)
+}
+
 fn card_header(
     tab: &Tab,
     index: usize,
     card: &Card,
     mode: CardMode,
+    window: &Window,
     tokens: &Palette,
     cx: &mut Context<Tab>,
 ) -> AnyElement {
@@ -1045,17 +1162,66 @@ fn card_header(
         CardKind::Dump => card.line,
         CardKind::Result => result_line(&tab.ran_code()),
     };
-    let mut head = div()
+    let title = card.title();
+    let badge_text = type_badge(&card.value);
+    let table = tab.view.tables.get(&index);
+    let hidden = table.map_or(0, |t| t.hidden);
+    let filter = table.filter(|_| mode == CardMode::Table);
+    let copy_row = filter.is_some_and(|t| t.selected.is_some());
+    let count = filter.map(|t| t.data.count_label(t.view.len()));
+    let line_text = line.map(|line| format!("line {line}"));
+    let mode_label = match mode {
+        CardMode::Tree => "Tree",
+        CardMode::Table => "Table",
+        CardMode::Text => "Text",
+    };
+
+    let modes = if table.is_some() { 3. } else { 2. };
+    let toolbar_buttons = modes + 3. + if copy_row { 1. } else { 0. };
+    let mut base = ICON_BUTTON
+        + text_width(&title, theme::META_TEXT, FontWeight::SEMIBOLD, cx)
+        + meta_width(&badge_text, cx)
+        + px(18.)
+        + ICON_BUTTON * toolbar_buttons
+        + HEADER_GAP * (toolbar_buttons - modes + 5.);
+    let short_hidden = format!("+{hidden}");
+    let full_hidden = format!("+{hidden} hidden");
+    if hidden > 0 {
+        base += BUTTON_CHROME + meta_width(&short_hidden, cx) + HEADER_GAP;
+    }
+    let parts = HeaderParts {
+        base,
+        line: line_text
+            .as_deref()
+            .map_or(px(0.), |t| meta_width(t, cx) + HEADER_GAP),
+        hidden_label: if hidden > 0 {
+            meta_width(&full_hidden, cx) - meta_width(&short_hidden, cx)
+        } else {
+            px(0.)
+        },
+        mode_label: meta_width(mode_label, cx) + BUTTON_CHROME - ICON_BUTTON,
+        count: count
+            .as_deref()
+            .map_or(px(0.), |t| meta_width(t, cx) + HEADER_GAP),
+        filter: filter.is_some(),
+    };
+    let width = tab
+        .results_width(cx)
+        .map_or(Pixels::MAX, |w| w - CARD_INSET);
+    let mut fit = fit_header(width, &parts);
+    if let Some(table) = filter {
+        let input = table.filter.read(cx);
+        if !input.value().is_empty() || input.focus_handle(cx).is_focused(window) {
+            fit.filter_open = true;
+        }
+    }
+
+    let mut left = div()
         .h_flex()
-        .flex_wrap()
-        .min_h(theme::PANE_HEADER)
-        .flex_none()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
         .gap_x_2()
-        .px_1()
-        .py(px(3.))
-        .bg(tokens.surface_2)
-        .when(!collapsed, |s| s.border_b_1().border_color(tokens.border))
-        .text_size(theme::META_TEXT)
         .child(
             header_button(
                 card_element_id("collapse", index),
@@ -1073,116 +1239,155 @@ fn card_header(
                 .flex_none()
                 .font_semibold()
                 .text_color(tokens.fg)
-                .child(card.title()),
+                .child(title),
         );
-    if let Some(line) = line {
-        head = head.child(
+    if let (Some(line), Some(text)) = (line, line_text.filter(|_| fit.line)) {
+        left = left.child(
             div()
                 .id(card_element_id("card-line", index))
                 .flex_none()
                 .text_color(tokens.muted)
                 .underline()
                 .cursor_pointer()
-                .child(format!("line {line}"))
+                .child(text)
                 .on_click(cx.listener(move |tab, _, window, cx| tab.go_to_line(line, window, cx))),
         );
     }
-    head = head.child(
-        badge(type_badge(&card.value), tokens)
+    left = left.child(
+        badge(badge_text.clone(), tokens)
             .id(card_element_id("card-type", index))
             .test_support()
-            .aria_label(type_badge(&card.value)),
+            .aria_label(badge_text),
     );
-    if let Some((file, line)) = &card.file {
+    let class = if let Some((file, line)) = &card.file {
         let (file, line) = (file.clone(), *line);
-        head = head.child(
+        Some(
             div()
                 .id(ElementId::Name(format!("card-file-{index}").into()))
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .text_color(tokens.muted)
                 .cursor_pointer()
                 .hover(|style| style.underline())
                 .child(format!("{}:{line}", short_path(&file, tab.spec_project())))
-                .on_click(cx.listener(move |tab, _, _, _| tab.open_in_editor(&file, line))),
-        );
-    } else if let Some(meta) = class_meta(&card.value) {
-        head = head.child(
+                .on_click(cx.listener(move |tab, _, _, _| tab.open_in_editor(&file, line)))
+                .into_any_element(),
+        )
+    } else {
+        class_meta(&card.value).map(|meta| {
             div()
+                .id(card_element_id("card-class", index))
+                .test_support()
+                .aria_label(meta.clone())
                 .min_w_0()
                 .truncate()
                 .text_color(tokens.muted)
-                .child(meta),
-        );
-    }
-    let table = tab.view.tables.get(&index);
-    if let Some(table) = table.filter(|t| t.hidden > 0) {
+                .child(meta)
+                .into_any_element()
+        })
+    };
+    left = left.children(class);
+    if hidden > 0 {
         let revealed = tab.is_revealed(index);
-        let label = format!("+{} hidden", table.hidden);
-        head = head.child(
-            Button::new(card_element_id("hidden-chip", index))
-                .ghost()
-                .xsmall()
-                .icon(theme::icon(
-                    if revealed {
-                        IconName::Eye
-                    } else {
-                        IconName::EyeOff
-                    },
-                    theme::ICON,
-                ))
-                .label(label)
-                .selected(revealed)
-                .tooltip(if revealed {
-                    "Hide $hidden columns"
-                } else {
-                    "Show $hidden columns"
-                })
-                .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_reveal(index, cx))),
-        );
-    }
-    if let Some(table) = table.filter(|_| mode == CardMode::Table) {
-        let count = table.data.count_label(table.view.len());
-        head = head.child(
-            div().flex_none().w(px(200.)).child(
-                Input::new(&table.filter)
+        left = left.child(
+            div().flex_none().child(
+                Button::new(card_element_id("hidden-chip", index))
+                    .ghost()
                     .xsmall()
-                    .prefix(theme::icon(IconName::ListFilter, theme::ICON))
-                    .suffix(
-                        div()
-                            .id(table_id(index))
-                            .test_support()
-                            .aria_label(count.clone())
-                            .text_size(theme::META_TEXT)
-                            .text_color(tokens.muted)
-                            .child(count)
-                            .into_any_element(),
-                    ),
+                    .icon(theme::icon(
+                        if revealed {
+                            IconName::Eye
+                        } else {
+                            IconName::EyeOff
+                        },
+                        theme::ICON,
+                    ))
+                    .label(if fit.hidden_label {
+                        full_hidden
+                    } else {
+                        short_hidden
+                    })
+                    .selected(revealed)
+                    .tooltip(if revealed {
+                        "Hide $hidden columns"
+                    } else {
+                        "Show $hidden columns"
+                    })
+                    .on_click(cx.listener(move |tab, _, _, cx| tab.toggle_reveal(index, cx))),
             ),
         );
     }
-    head = head.child(div().flex_1());
-    let mut modes = div().h_flex().flex_none().gap_0p5();
-    modes = modes.child(mode_button(index, CardMode::Tree, mode, cx));
-    if table.is_some() {
-        modes = modes.child(mode_button(index, CardMode::Table, mode, cx));
+    if let (Some(table), Some(count)) = (filter, count) {
+        let count = div()
+            .id(table_id(index))
+            .test_support()
+            .aria_label(count.clone())
+            .flex_none()
+            .text_size(theme::META_TEXT)
+            .text_color(tokens.muted)
+            .child(count)
+            .into_any_element();
+        left = left.child(div().flex_1());
+        left = if fit.filter_open {
+            left.child(
+                div().flex_none().w(FILTER_WIDTH).child(
+                    Input::new(&table.filter)
+                        .xsmall()
+                        .prefix(theme::icon(IconName::ListFilter, theme::ICON))
+                        .suffix(count),
+                ),
+            )
+        } else {
+            let focus = table.filter.read(cx).focus_handle(cx);
+            left.child(
+                header_button(
+                    filter_toggle_id(index),
+                    IconName::ListFilter,
+                    "Filter rows  /",
+                )
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    window.focus(&focus, cx);
+                    cx.notify();
+                })),
+            )
+            .when(fit.count, |s| s.child(count))
+        };
     }
-    modes = modes.child(mode_button(index, CardMode::Text, mode, cx));
+
+    let mut modes = div().h_flex().flex_none().gap_0p5();
+    modes = modes.child(mode_button(index, CardMode::Tree, mode, fit.mode_label, cx));
+    if table.is_some() {
+        modes = modes.child(mode_button(
+            index,
+            CardMode::Table,
+            mode,
+            fit.mode_label,
+            cx,
+        ));
+    }
+    modes = modes.child(mode_button(index, CardMode::Text, mode, fit.mode_label, cx));
     let copy_id = if mode == CardMode::Table {
         table_button_id(index, "copy-csv")
     } else {
         card_element_id("copy-card", index)
     };
-    if table.is_some_and(|t| mode == CardMode::Table && t.selected.is_some()) {
-        head = head.child(
-            header_button(
-                table_button_id(index, "copy-row"),
-                IconName::Braces,
-                "Copy row as JSON",
+    let toolbar = div()
+        .id(card_toolbar_id(index))
+        .test_support()
+        .h_flex()
+        .flex_none()
+        .gap_x_2()
+        .when(copy_row, |s| {
+            s.child(
+                header_button(
+                    table_button_id(index, "copy-row"),
+                    IconName::Braces,
+                    "Copy row as JSON",
+                )
+                .on_click(cx.listener(move |tab, _, _, cx| tab.copy_table_row(index, cx))),
             )
-            .on_click(cx.listener(move |tab, _, _, cx| tab.copy_table_row(index, cx))),
-        );
-    }
-    head.child(modes)
+        })
+        .child(modes)
         .child(
             header_button(
                 copy_id,
@@ -1220,11 +1425,31 @@ fn card_header(
             )
             .on_click(cx.listener(move |tab, _, _, cx| tab.expand_card(index, cx)))
             .into_any_element()
-        })
+        });
+
+    div()
+        .id(card_head_id(index))
+        .test_support()
+        .h_flex()
+        .h(theme::PANE_HEADER)
+        .flex_none()
+        .gap_x_2()
+        .px_1()
+        .bg(tokens.surface_2)
+        .when(!collapsed, |s| s.border_b_1().border_color(tokens.border))
+        .text_size(theme::META_TEXT)
+        .child(left)
+        .child(toolbar)
         .into_any_element()
 }
 
-fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> AnyElement {
+fn value_card(
+    tab: &Tab,
+    index: usize,
+    card: &Card,
+    window: &Window,
+    cx: &mut Context<Tab>,
+) -> AnyElement {
     let tokens = theme::tokens(cx);
     let shown = tab.shown_value(index).unwrap_or(Node::Null);
     let text = plain::value(&shown);
@@ -1236,7 +1461,7 @@ fn value_card(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> An
     let mut label = format!("{}{title}: {text}", if stale { "stale · " } else { "" });
     label.truncate(label.floor_char_boundary(300));
     let mode = tab.card_mode(index);
-    let header = card_header(tab, index, card, mode, &tokens, cx);
+    let header = card_header(tab, index, card, mode, window, &tokens, cx);
 
     let body = if tab.view.collapsed.contains(&index) {
         None
@@ -2174,6 +2399,31 @@ mod tests {
         let lines: Vec<u32> = excerpt(text, 3).into_iter().map(|(n, _)| n).collect();
         assert_eq!(lines, [1, 2, 3, 4]);
         assert_eq!(excerpt(text, 1).len(), 2);
+    }
+
+    #[test]
+    fn a_narrowing_header_folds_the_filter_then_drops_extras() {
+        use super::{FILTER_WIDTH, HeaderParts, fit_header};
+        let parts = HeaderParts {
+            base: px(300.),
+            line: px(40.),
+            hidden_label: px(40.),
+            mode_label: px(40.),
+            count: px(50.),
+            filter: true,
+        };
+        let full = px(300. + 40. * 3. + 8.) + FILTER_WIDTH;
+        let fit = fit_header(full, &parts);
+        assert!(fit.filter_open && fit.line && fit.mode_label);
+        let fit = fit_header(full - px(1.), &parts);
+        assert!(!fit.filter_open && fit.count && fit.line);
+        let fit = fit_header(px(330.), &parts);
+        assert!(!fit.count && !fit.mode_label && !fit.hidden_label && !fit.line);
+        let plain = HeaderParts {
+            filter: false,
+            ..parts
+        };
+        assert!(!fit_header(px(1000.), &plain).filter_open);
     }
 
     #[test]
