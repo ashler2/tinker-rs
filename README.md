@@ -2,7 +2,7 @@
 
 A fast, native desktop app for running PHP and Laravel code against your real projects: on this machine, inside a Docker container or over SSH. Written in Rust with [GPUI](https://www.gpui.rs/). It runs on macOS, Windows and Linux.
 
-![tinker-rs running a dump and a collection against a Laravel app](docs/screenshot-dark.jpg)
+![tinker-rs running a dump and a collection against a Laravel app](assets/screenshot-dark.jpg)
 
 Type some PHP, press **⌘R**, and see the result as a card you can explore: a tree for a model, a sortable table for a collection, and every query it ran, flagged when it's repeated (N+1), slow or a write.
 
@@ -193,7 +193,7 @@ Linux needs the GPUI system libraries: `pkg-config libfontconfig1-dev libfreetyp
 
 CI runs fmt, clippy and the tests on Linux and Windows for every push to `main`. The UI is tested headlessly with GPUI's test platform (`crates/tinker-app/src/views/tests`), so the tests don't need a display.
 
-The specs live in `plan/` and the design work in `design/`.
+The design work lives in `design/`.
 
 ## Versioning
 

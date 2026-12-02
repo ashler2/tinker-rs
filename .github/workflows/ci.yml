@@ -3,10 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "plan/**", "LICENSE"]
+    paths-ignore: ["**.md", "LICENSE"]
   pull_request:
     branches: [main]
-    paths-ignore: ["**.md", "plan/**", "LICENSE"]
+    paths-ignore: ["**.md", "LICENSE"]
 
 concurrency:
   group: ci-${{ github.ref }}
