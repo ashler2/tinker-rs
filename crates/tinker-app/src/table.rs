@@ -9,6 +9,8 @@ use tinker_core::protocol::{Item, Node};
 pub struct TableData {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Node>>,
+    /// Rows in the PHP value; more than `rows.len()` when the runner cut the list short.
+    pub total: usize,
     /// Short display text per cell, lowercased copy for filtering alongside.
     texts: Vec<Vec<String>>,
     search: Vec<String>,
@@ -73,6 +75,7 @@ impl TableData {
             .collect();
         Some(Self {
             columns,
+            total: items.count.max(rows.len()),
             rows,
             texts,
             search,
@@ -105,6 +108,18 @@ impl TableData {
             });
         }
         rows
+    }
+
+    /// Row count for the table header, given how many rows pass the filter.
+    pub fn count_label(&self, shown: usize) -> String {
+        let loaded = self.rows.len();
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        match (shown == loaded, loaded == self.total) {
+            (true, true) => format!("{loaded} row{}", plural(loaded)),
+            (false, true) => format!("{shown} of {loaded} rows"),
+            (true, false) => format!("showing {loaded} of {} rows", self.total),
+            (false, false) => format!("{shown} of {loaded} loaded ({} total)", self.total),
+        }
     }
 
     /// Display width of each column in characters (header and the first rows), clamped.
@@ -376,6 +391,24 @@ mod tests {
         let table = people();
         assert_eq!(table.columns, ["id", "name", "tags"]);
         assert_eq!(table.rows.len(), 3);
+    }
+
+    #[test]
+    fn count_label_marks_filtered_and_truncated_tables() {
+        let mut table = people();
+        assert_eq!(table.count_label(3), "3 rows");
+        assert_eq!(table.count_label(1), "1 of 3 rows");
+        table.total = 12_000;
+        assert_eq!(table.count_label(3), "showing 3 of 12000 rows");
+        assert_eq!(table.count_label(2), "2 of 3 loaded (12000 total)");
+
+        let Node::Array(mut items) = list(vec![assoc(vec![("id", Node::Null)])], Some(&["id"]))
+        else {
+            unreachable!()
+        };
+        items.count = 40;
+        items.truncated = true;
+        assert_eq!(TableData::from_node(&Node::Array(items)).unwrap().total, 40);
     }
 
     #[test]

@@ -66,8 +66,18 @@ pub struct Limits {
     pub max_depth: u32,
     pub max_items: u32,
     pub max_string: u32,
-    /// Node budget per value tree.
+    /// Node budget per value tree (scaled up for a top-level list, see `max_rows`).
     pub max_nodes: u32,
+    /// Item limit for a top-level list (table rows); nested containers use `max_items`.
+    #[serde(default = "default_max_rows")]
+    pub max_rows: u32,
+}
+
+/// Default for [`Limits::max_rows`] and the `max_rows` setting.
+pub const DEFAULT_MAX_ROWS: u32 = 5_000;
+
+fn default_max_rows() -> u32 {
+    DEFAULT_MAX_ROWS
 }
 
 impl Default for Limits {
@@ -77,6 +87,7 @@ impl Default for Limits {
             max_items: 200,
             max_string: 10_000,
             max_nodes: 5_000,
+            max_rows: DEFAULT_MAX_ROWS,
         }
     }
 }

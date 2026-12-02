@@ -18,8 +18,8 @@ pub struct Row {
     pub text: String,
     pub expandable: bool,
     pub expanded: bool,
-    /// Some children were left out by the runner's limits.
-    pub truncated: bool,
+    /// Set when the runner's limits left children out: `showing 200 of 5000` or `truncated`.
+    pub truncated: Option<String>,
     /// Object id this row shows (target of ref links).
     pub object_id: Option<u64>,
     /// For refs: the object shown elsewhere in the tree.
@@ -113,7 +113,7 @@ fn push(
         text,
         expandable,
         expanded,
-        truncated: is_truncated(node),
+        truncated: truncation(node),
         object_id: object_id(node),
         ref_id: match node {
             Node::Ref { id, .. } => Some(*id),
@@ -151,7 +151,7 @@ fn push(
                 ),
                 expandable: false,
                 expanded: false,
-                truncated: false,
+                truncated: None,
                 object_id: None,
                 ref_id: None,
                 more: Some(count - limit),
@@ -287,13 +287,20 @@ fn describe(node: &Node) -> (&'static str, Option<String>, String) {
     }
 }
 
-fn is_truncated(node: &Node) -> bool {
+fn truncation(node: &Node) -> Option<String> {
     match node {
         Node::Array(items) | Node::Collection { items, .. } => {
-            items.truncated || items.items.len() < items.count
+            let shown = items.items.len();
+            match (shown < items.count, items.truncated) {
+                (true, _) if shown > 0 => Some(format!("showing {shown} of {}", items.count)),
+                (true, _) | (false, true) => Some("truncated".into()),
+                _ => None,
+            }
         }
-        Node::Model { truncated, .. } | Node::Object { truncated, .. } => *truncated,
-        _ => false,
+        Node::Model { truncated, .. } | Node::Object { truncated, .. } if *truncated => {
+            Some("truncated".into())
+        }
+        _ => None,
     }
 }
 
@@ -383,7 +390,7 @@ mod tests {
         let rows = rows(&value, &Expansion::default());
         assert_eq!(rows[0].class.as_deref(), Some("Node"));
         assert_eq!(rows[0].object_id, Some(4));
-        assert!(rows[0].truncated);
+        assert_eq!(rows[0].truncated.as_deref(), Some("truncated"));
         assert_eq!(rows[1].key.as_deref(), Some("parent"));
         assert_eq!(rows[1].visibility, Some("protected"));
         assert_eq!(rows[1].ref_id, Some(4));
@@ -400,9 +407,18 @@ mod tests {
             table: None,
         });
         let rows = rows(&value, &Expansion::default());
-        assert!(rows[0].truncated);
+        assert_eq!(rows[0].truncated.as_deref(), Some("truncated"));
         assert_eq!(rows[0].text, "500 items");
         assert!(!rows[0].expandable);
+
+        let partial = list((0..3).map(|v| Node::Int { v }).collect());
+        let Node::Array(mut items) = partial else {
+            unreachable!()
+        };
+        items.count = 12_000;
+        items.truncated = true;
+        let partial = super::rows(&Node::Array(items), &Expansion::default());
+        assert_eq!(partial[0].truncated.as_deref(), Some("showing 3 of 12000"));
     }
 
     #[test]

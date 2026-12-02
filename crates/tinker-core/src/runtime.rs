@@ -414,11 +414,16 @@ impl Runtime {
             (explicit.unwrap_or_else(|| "php".into()), None, None, false)
         };
 
+        let limits = Limits {
+            max_rows: settings.max_rows.max(1),
+            ..inner.options.limits
+        };
         let key = format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
             transport.key(),
             project.as_deref().unwrap_or(""),
-            php
+            php,
+            limits.max_rows
         );
         let history_key = match (local, &project) {
             (true, project) => project.clone(),
@@ -455,7 +460,7 @@ impl Runtime {
                             config: Config {
                                 project: project.clone(),
                                 driver: None,
-                                limits: inner.options.limits,
+                                limits,
                             },
                             boot_timeout: inner.options.boot_timeout,
                         },

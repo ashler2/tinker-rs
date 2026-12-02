@@ -265,6 +265,65 @@ fn limits_truncate_values() {
     assert_eq!((v.as_str(), *len, *truncated), ("xxxxx", 50, true));
 }
 
+const USERS_CODE: &str = r#"
+$rows = [];
+for ($i = 1; $i <= ROWS; $i++) {
+    $rows[] = ['id' => $i, 'name' => "User $i", 'email' => "user$i@example.com",
+        'email_verified_at' => '2024-01-01 00:00:00', 'remember_token' => null,
+        'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-02 00:00:00',
+        'roles' => $i === 1 ? range(1, 300) : ['user']];
+}
+$rows
+"#;
+
+#[test]
+fn top_level_lists_use_max_rows_and_nested_lists_max_items() {
+    let Some(php) = php() else {
+        return;
+    };
+    let config = Config::default();
+    let started = std::time::Instant::now();
+    let out = run_with(&php, &config, &USERS_CODE.replace("ROWS", "12000"));
+    let elapsed = started.elapsed();
+    let value = out.result().unwrap();
+    let rows = value.items().unwrap();
+    assert_eq!(
+        (rows.count, rows.items.len(), rows.truncated),
+        (12_000, config.limits.max_rows as usize, true)
+    );
+    assert_eq!(rows.table.as_ref().unwrap().columns.len(), 8);
+    let roles = value
+        .get("0")
+        .unwrap()
+        .get("roles")
+        .unwrap()
+        .items()
+        .unwrap();
+    assert_eq!(
+        (roles.count, roles.items.len(), roles.truncated),
+        (300, config.limits.max_items as usize, true)
+    );
+    let last = value.get("4999").unwrap().get("email").unwrap();
+    assert_eq!(string_value(last), "user5000@example.com");
+    eprintln!(
+        "12000 rows -> {} shown, {:.0} ms round trip, {} KB JSON",
+        rows.items.len(),
+        elapsed.as_secs_f64() * 1000.0,
+        serde_json::to_string(value).unwrap().len() / 1024
+    );
+
+    let config = Config {
+        limits: Limits {
+            max_rows: 10,
+            ..Limits::default()
+        },
+        ..Config::default()
+    };
+    let out = run_with(&php, &config, "range(1, 50)");
+    let rows = out.result().unwrap().items().unwrap();
+    assert_eq!((rows.count, rows.items.len()), (50, 10));
+}
+
 #[test]
 fn lists_of_uniform_rows_are_tables() {
     let Some(out) = plain(

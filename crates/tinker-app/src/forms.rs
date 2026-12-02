@@ -80,7 +80,7 @@ pub fn apply_settings(
         font_size,
         auto_run: input.auto_run,
         run_timeout_secs,
-        shortcuts: current.shortcuts.clone(),
+        ..current.clone()
     };
     let project = ProjectSettings {
         php: optional(&input.project_php),

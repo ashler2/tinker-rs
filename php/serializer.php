@@ -11,11 +11,17 @@ final class Serializer
 
     private int $nodes = 0;
 
+    private int $budget = 0;
+
+    /** Node budget per row when the top-level value is a list (tables of models, arrays...). */
+    private const ROW_NODES = 40;
+
     public function __construct(
         private int $maxDepth = 10,
         private int $maxItems = 200,
         private int $maxString = 10000,
         private int $maxNodes = 5000,
+        private int $maxRows = 5000,
     ) {}
 
     public static function fromLimits(array $limits): self
@@ -25,6 +31,7 @@ final class Serializer
             (int) ($limits['max_items'] ?? 200),
             (int) ($limits['max_string'] ?? 10000),
             (int) ($limits['max_nodes'] ?? 5000),
+            (int) ($limits['max_rows'] ?? 5000),
         );
     }
 
@@ -33,8 +40,18 @@ final class Serializer
     {
         $this->seen = [];
         $this->nodes = 0;
+        $this->budget = self::isList($value) ? max($this->maxNodes, $this->maxRows * self::ROW_NODES) : $this->maxNodes;
 
         return $this->node($value, 0);
+    }
+
+    private static function isList(mixed $value): bool
+    {
+        return match (true) {
+            is_array($value) => array_is_list($value),
+            $value instanceof \Illuminate\Support\Collection => array_is_list($value->all()),
+            default => false,
+        };
     }
 
     private function node(mixed $value, int $depth): array
@@ -75,7 +92,7 @@ final class Serializer
 
     private function full(int $depth): bool
     {
-        return $depth >= $this->maxDepth || $this->nodes >= $this->maxNodes;
+        return $depth >= $this->maxDepth || $this->nodes >= $this->budget;
     }
 
     private function items(array $values, int $depth, bool $list): array
@@ -86,9 +103,10 @@ final class Serializer
 
             return $node;
         }
+        $cap = $depth === 0 && $list ? $this->maxRows : $this->maxItems;
         $shown = [];
         foreach ($values as $key => $value) {
-            if (count($shown) >= $this->maxItems || $this->nodes >= $this->maxNodes) {
+            if (count($shown) >= $cap || $this->nodes >= $this->budget) {
                 $node['truncated'] = true;
                 break;
             }
@@ -181,7 +199,7 @@ final class Serializer
             return $node;
         }
         foreach ($props as $key => $prop) {
-            if (count($node['props']) >= $this->maxItems || $this->nodes >= $this->maxNodes) {
+            if (count($node['props']) >= $this->maxItems || $this->nodes >= $this->budget) {
                 $node['truncated'] = true;
                 break;
             }

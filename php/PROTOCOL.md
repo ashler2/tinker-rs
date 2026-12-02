@@ -20,7 +20,7 @@ Nothing is copied to the target; everything goes over stdin.
 Every message is a frame: `<byte length as decimal>\n<bytes>`.
 
 1. The runner script: `runner_script()` in core, the files here joined in order (protocol, code, serializer, capture, drivers, runner) with `<?php` removed.
-2. `{"type":"config","project":"/path"|null,"driver":null|"laravel"|"testbench"|"composer"|"bare","limits":{"max_depth":10,"max_items":200,"max_string":10000,"max_nodes":5000}}`
+2. `{"type":"config","project":"/path"|null,"driver":null|"laravel"|"testbench"|"composer"|"bare","limits":{"max_depth":10,"max_items":200,"max_string":10000,"max_nodes":5000,"max_rows":5000}}`
 3. After `ready`: `{"type":"run","code":"<?php ..."}`. One run per process; PHP exits after `done`.
 
 Closing stdin before `run` makes PHP exit quietly (how a warm worker is discarded).
@@ -70,4 +70,4 @@ Tagged by `t`:
 | `datetime` | `class`, `v` (`Y-m-d H:i:s.u`), `tz` |
 | `resource` | `kind`, `id` |
 
-`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. `table: {columns}` marks a list whose rows are all string-keyed arrays, models or stdClass objects with the same keys.
+`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. A top-level list (array or collection) shows up to `max_rows` items instead of `max_items`, and its node budget grows to `max(max_nodes, 40 × max_rows)`; nested containers keep `max_items`. `table: {columns}` marks a list whose rows are all string-keyed arrays, models or stdClass objects with the same keys.

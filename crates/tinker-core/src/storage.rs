@@ -48,6 +48,8 @@ pub struct Settings {
     /// Run automatically while typing (never over SSH).
     pub auto_run: bool,
     pub run_timeout_secs: u64,
+    /// Rows shown for a top-level list result (applies to newly opened tabs).
+    pub max_rows: u32,
     /// Action name -> keystroke, in gpui notation (`secondary` = Cmd on macOS, Ctrl elsewhere).
     pub shortcuts: BTreeMap<String, String>,
 }
@@ -71,6 +73,7 @@ impl Default for Settings {
             font_size: 14.0,
             auto_run: false,
             run_timeout_secs: 30,
+            max_rows: crate::protocol::DEFAULT_MAX_ROWS,
             shortcuts,
         }
     }

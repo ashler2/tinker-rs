@@ -584,13 +584,7 @@ fn tree_body(tab: &Tab, index: usize, card: &Card, cx: &mut Context<Tab>) -> Any
 
 fn table_controls(index: usize, table: &TableUi, cx: &mut Context<Tab>) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    let total = table.data.rows.len();
-    let shown = table.view.len();
-    let count = if shown == total {
-        format!("{total} row{}", if total == 1 { "" } else { "s" })
-    } else {
-        format!("{shown} of {total} rows")
-    };
+    let count = table.data.count_label(table.view.len());
     let mode = |name: &str, label: &'static str, tree: bool, cx: &mut Context<Tab>| {
         Button::new(table_button_id(index, name))
             .ghost()
@@ -842,8 +836,8 @@ fn tree_row(tab: &Tab, card: usize, row: Row, cx: &mut Context<Tab>) -> AnyEleme
         ),
         None => line.child(text),
     };
-    if row.truncated {
-        line = line.child(div().text_xs().text_color(warning).child("truncated"));
+    if let Some(note) = &row.truncated {
+        line = line.child(div().text_xs().text_color(warning).child(note.clone()));
     }
     if row.expandable {
         let (path, expanded) = (row.path.clone(), row.expanded);
