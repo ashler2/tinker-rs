@@ -71,6 +71,7 @@ impl ProjectWatcher {
                     return;
                 }
                 if event.paths.iter().any(|p| !is_ignored(&filter_root, p)) {
+                    eprintln!("watch event under {}: {event:?}", filter_root.display());
                     let _ = tx.send(());
                 }
             })?;
