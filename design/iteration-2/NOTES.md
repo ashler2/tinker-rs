@@ -66,3 +66,13 @@ Type: system UI 13 px controls, 12 px meta and chrome, kbd 11 px mono; mono 13/2
 6. Narrow tabs truncate to ~40 px; past ~5 tabs this gets unreadable. Allow horizontal tab scrolling with prod/staging tabs sticky at the left?
 7. `⋯` on macOS duplicates the app menu; keep it for consistency, or hide on macOS?
 8. Re-run on change: debounce value and whether it pauses while the results pane has focus.
+
+## Build deviations
+
+Task 1 (tokens, header, status bar, worker state):
+- `Tokens::for(choice, appearance)` is `Tokens::for_choice` (`for` is a keyword).
+- `ready.database` (`{driver, name}` from config, no connection) and `Connection.env` landed in Task 1 for the status bar db segment and the PROD/staging tab marks. No env field in the connection form yet and no `app_env` inference (Task 5).
+- Segmented control is read-only: project, connection and PHP open the existing Projects, Connections and Settings panels instead of popovers. `⋯` also lists Open project, Recent projects, History and Snippets until the sidebar and dialogs replace the panels (Task 2). "Keyboard shortcuts" opens the command palette; About is a notification.
+- No sidebar toggle in the header yet (Task 2). Run/Cancel/Clear stay under the editor until the pane headers (Task 2).
+- Editor syntax colours still use gpui-kit's highlight theme.
+- A worker with no pre-warm (idle) shows "ready"; spinners render as a static `loader-circle` under `cfg(test)`.

@@ -14,7 +14,8 @@ Status: MVP.
 - Warm worker: the project is booted before you press Run, so a run is mostly your code's own time. Each run gets a fresh process, and a file change in the project boots a new one.
 - Tabs, each with its own project, connection and code, restored on launch.
 - Recent projects, a plain PHP sandbox, per-project history (last 50 runs), snippets.
-- Command palette, configurable shortcuts, light/dark following the OS.
+- Command palette, configurable shortcuts, a `⋯` menu (Settings, Connections, Theme, …). Theme follows the OS or is set to light or dark (`theme` in `settings.json`).
+- Header worker indicator: ready, warming, running, connecting or failed. Status bar: framework and database on the left, PHP time, SQL time and peak memory of the last run on the right.
 - Laravel, Orchestra Testbench (packages), any Composer project, or bare PHP.
 
 ## Install and build
@@ -65,6 +66,8 @@ Launched from Finder or the Dock, the app reads your login shell's `PATH` once i
 | Ctrl+Space | Show completions (`show_completions`) |
 | Cmd+Shift+P | Command palette (`command_palette`) |
 | Esc | Close the side panel or palette |
+
+Without a default shortcut (bind them under `shortcuts`): `show_shortcuts`, `theme_system`, `theme_light`, `theme_dark`, `about`.
 
 In the command palette, type to fuzzy-search commands, or start with `#` for snippets, `/` for projects (recent and Sandbox), `@` for connections or `!` for history. Up/Down move, Enter runs the selection, Cmd+Enter opens it in a new tab.
 
