@@ -209,4 +209,4 @@ Magic comments, a log viewer, an LSP-backed language server, HTML/mail preview, 
 
 ## License
 
-Not chosen yet. Until a license is added, all rights are reserved.
+[MIT](LICENSE).

@@ -2,6 +2,7 @@
 name = "tinker-core"
 description = "Code running engine for tinker-rs (no UI)."
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 

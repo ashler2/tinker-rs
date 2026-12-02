@@ -4,6 +4,9 @@ All notable changes to tinker-rs. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- MIT license.
+
 ## [0.2.0] - 2026-12-02
 
 The redesign. The window, results and safety model were rebuilt around the iteration 2 design.
