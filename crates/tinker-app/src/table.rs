@@ -361,6 +361,7 @@ mod tests {
             truncated: false,
             table: columns.map(|c| Table {
                 columns: c.iter().map(|c| c.to_string()).collect(),
+                hidden: vec![],
             }),
         })
     }
@@ -423,6 +424,7 @@ mod tests {
             exists: true,
             attributes: vec![],
             relations: vec![],
+            hidden: vec![],
             truncated: false,
         };
         assert_eq!(cell_text(&model), "User");

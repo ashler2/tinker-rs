@@ -285,6 +285,7 @@ mod tests {
             exists: true,
             attributes: vec![item(Key::Str("id".into()), Node::Int { v: 1 })],
             relations: vec![],
+            hidden: vec![],
             truncated: false,
         };
         assert_eq!(value(&model), "App\\Models\\User {#3\n  id: 1,\n}");

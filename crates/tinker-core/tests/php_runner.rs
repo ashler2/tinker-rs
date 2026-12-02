@@ -723,3 +723,53 @@ fn short_class_names_leave_plain_php_alone() {
     };
     assert_eq!(out.result(), Some(&Node::Bool { v: false }));
 }
+
+fn keys(items: &[tinker_core::protocol::Item]) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| match &item.k {
+            Key::Str(k) => k.clone(),
+            Key::Int(i) => i.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn laravel_hidden_attributes_are_kept_apart() {
+    let Some(out) = laravel("User::first()") else {
+        return;
+    };
+    let Some(Node::Model {
+        attributes, hidden, ..
+    }) = out.result()
+    else {
+        panic!("{out:?}");
+    };
+    let attributes = keys(attributes);
+    assert!(attributes.contains(&"email".into()), "{attributes:?}");
+    assert!(!attributes.contains(&"password".into()), "{attributes:?}");
+    assert!(!attributes.contains(&"remember_token".into()));
+    assert_eq!(keys(hidden), ["password", "remember_token"]);
+
+    let out = laravel("User::first()->makeVisible('password')").unwrap();
+    let Some(Node::Model {
+        attributes, hidden, ..
+    }) = out.result()
+    else {
+        panic!("{out:?}");
+    };
+    assert!(keys(attributes).contains(&"password".into()));
+    assert_eq!(keys(hidden), ["remember_token"]);
+}
+
+#[test]
+fn laravel_tables_omit_hidden_columns() {
+    let Some(out) = laravel("User::all()") else {
+        return;
+    };
+    let items = out.result().unwrap().items().unwrap();
+    let table = items.table.as_ref().unwrap();
+    assert!(table.columns.contains(&"email".into()), "{table:?}");
+    assert!(!table.columns.contains(&"password".into()), "{table:?}");
+    assert_eq!(table.hidden, ["password", "remember_token"]);
+}

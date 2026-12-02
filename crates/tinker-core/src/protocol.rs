@@ -344,8 +344,12 @@ pub enum Node {
         class: String,
         id: u64,
         exists: bool,
+        /// Attributes minus the model's `$hidden` ones.
         attributes: Vec<Item>,
         relations: Vec<Item>,
+        /// The model's `$hidden` attributes, kept apart so the UI can mask them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hidden: Vec<Item>,
         #[serde(default)]
         truncated: bool,
     },
@@ -441,7 +445,11 @@ pub enum Visibility {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
+    /// Row keys, minus model `$hidden` attributes.
     pub columns: Vec<String>,
+    /// `$hidden` attributes present on the rows (their values are in each model's `hidden`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
 }
 
 impl Node {

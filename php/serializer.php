@@ -113,16 +113,18 @@ final class Serializer
             $shown[] = $value;
             $node['items'][] = ['k' => $key, 'v' => $this->node($value, $depth + 1)];
         }
-        if ($list && ($columns = self::tableColumns($shown)) !== null) {
-            $node['table'] = ['columns' => $columns];
+        if ($list && ($table = self::table($shown)) !== null) {
+            $node['table'] = $table;
         }
 
         return $node;
     }
 
-    private static function tableColumns(array $rows): ?array
+    /** `{columns, hidden?}` when every row has the same keys; model `$hidden` attributes are kept out of `columns`. */
+    private static function table(array $rows): ?array
     {
         $columns = null;
+        $hidden = [];
         foreach ($rows as $row) {
             $keys = match (true) {
                 is_array($row) && ! array_is_list($row) => array_keys($row),
@@ -134,14 +136,22 @@ final class Serializer
                 return null;
             }
             $keys = array_map('strval', $keys);
+            if ($row instanceof \Illuminate\Database\Eloquent\Model) {
+                $rowHidden = array_values(array_intersect($keys, $row->getHidden()));
+                $hidden = array_values(array_unique([...$hidden, ...$rowHidden]));
+                $keys = array_values(array_diff($keys, $rowHidden));
+            }
             if ($columns === null) {
                 $columns = $keys;
             } elseif (count($keys) !== count($columns) || array_diff($keys, $columns) !== []) {
                 return null;
             }
         }
+        if ($columns === null || $columns === []) {
+            return null;
+        }
 
-        return $columns;
+        return $hidden === [] ? ['columns' => $columns] : ['columns' => $columns, 'hidden' => $hidden];
     }
 
     private function object(object $value, int $depth): array
@@ -176,13 +186,18 @@ final class Serializer
             if ($full) {
                 return $node + ['attributes' => [], 'relations' => [], 'truncated' => true];
             }
-            $attributes = $this->items($value->getAttributes(), $depth, false);
+            $all = $value->getAttributes();
+            $hiddenKeys = array_flip($value->getHidden());
+            $attributes = $this->items(array_diff_key($all, $hiddenKeys), $depth, false);
+            $hidden = $this->items(array_intersect_key($all, $hiddenKeys), $depth, false);
             $relations = $this->items($value->getRelations(), $depth, false);
+            $node += ['attributes' => $attributes['items'], 'relations' => $relations['items']];
+            if ($hidden['items'] !== []) {
+                $node['hidden'] = $hidden['items'];
+            }
 
             return $node + [
-                'attributes' => $attributes['items'],
-                'relations' => $relations['items'],
-                'truncated' => ($attributes['truncated'] ?? false) || ($relations['truncated'] ?? false),
+                'truncated' => ($attributes['truncated'] ?? false) || ($hidden['truncated'] ?? false) || ($relations['truncated'] ?? false),
             ];
         }
         if ($value instanceof \Illuminate\Support\Collection) {

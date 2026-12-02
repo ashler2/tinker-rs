@@ -79,7 +79,7 @@ Tagged by `t`:
 | `string` | `v`, `len` (bytes), `truncated` |
 | `array` | `count`, `list`, `items` (`[{k, v}]`, `k` int or string), `truncated`, `table` |
 | `collection` | `class`, `id` + array fields (Laravel `Collection`) |
-| `model` | `class`, `id`, `exists`, `attributes` (`[{k, v}]`), `relations` (`[{k, v}]`, loaded only), `truncated` |
+| `model` | `class`, `id`, `exists`, `attributes` (`[{k, v}]`, minus `getHidden()`), `relations` (`[{k, v}]`, loaded only), `hidden` (`[{k, v}]`, the `$hidden` attributes; omitted when none), `truncated` |
 | `object` | `class`, `id`, `props` (`[{name, vis, owner, v}]`, `vis` = `public`/`protected`/`private`), `truncated` |
 | `ref` | `class`, `id`: an object already shown in this tree (cycle or repeat) |
 | `closure` | `id`, `params`, `name`, `file`/`line` or `editor_line`, `this` |
@@ -87,4 +87,4 @@ Tagged by `t`:
 | `datetime` | `class`, `v` (`Y-m-d H:i:s.u`), `tz` |
 | `resource` | `kind`, `id` |
 
-`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. A top-level list (array or collection) shows up to `max_rows` items instead of `max_items`, and its node budget grows to `max(max_nodes, 40 × max_rows)`; nested containers keep `max_items`. `table: {columns}` marks a list whose rows are all string-keyed arrays, models or stdClass objects with the same keys.
+`id` is `spl_object_id`. Containers past `max_depth`, or past the `max_nodes` budget, have empty items and `truncated: true`; `count` stays exact. A top-level list (array or collection) shows up to `max_rows` items instead of `max_items`, and its node budget grows to `max(max_nodes, 40 × max_rows)`; nested containers keep `max_items`. `table: {columns, hidden}` marks a list whose rows are all string-keyed arrays, models or stdClass objects with the same keys. Model `$hidden` attributes are left out of `columns` and listed by name in `hidden` (omitted when none); their values are in each row's `hidden`. Hidden values are sent so the UI can reveal them, but must stay masked until it does.
