@@ -3,6 +3,7 @@ mod cli;
 mod forms;
 mod history;
 mod keymap;
+mod palette;
 mod persist;
 mod plain;
 mod run_state;

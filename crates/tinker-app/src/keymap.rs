@@ -78,6 +78,12 @@ pub const COMMANDS: &[Command] = &[
         ShowConnections
     ),
     command!("show_settings", "Settings", "secondary-,", ShowSettings),
+    command!(
+        "command_palette",
+        "Command palette",
+        "secondary-shift-p",
+        CommandPalette
+    ),
 ];
 
 pub fn command(name: &str) -> Option<&'static Command> {
@@ -92,7 +98,7 @@ pub fn merge(
 ) -> (Vec<(&'static Command, Option<String>)>, Vec<String>) {
     let mut problems = Vec::new();
     for name in overrides.keys() {
-        if command(name).is_none() && !RESERVED.contains(&name.as_str()) {
+        if command(name).is_none() {
             problems.push(format!("unknown shortcut command `{name}`"));
         }
     }
@@ -115,9 +121,6 @@ pub fn merge(
         .collect();
     (merged, problems)
 }
-
-/// Names in the settings file that later tasks bind.
-const RESERVED: &[&str] = &["command_palette"];
 
 /// Replaces `secondary` with `cmd`/`ctrl`; `None` if the result doesn't parse.
 pub fn platform_key(key: &str, mac: bool) -> Option<String> {

@@ -1,3 +1,4 @@
+pub mod palette;
 pub mod panels;
 pub mod result;
 pub mod status_bar;

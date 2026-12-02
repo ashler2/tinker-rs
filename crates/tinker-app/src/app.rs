@@ -33,6 +33,7 @@ actions!(
         ShowConnections,
         ShowSettings,
         ClosePanel,
+        CommandPalette,
     ]
 );
 

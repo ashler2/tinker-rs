@@ -1,0 +1,275 @@
+//! Command palette entries, query prefixes and fuzzy ranking.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Commands,
+    Snippets,
+    Projects,
+    Connections,
+    History,
+}
+
+impl Group {
+    pub const ALL: [Group; 5] = [
+        Group::Commands,
+        Group::Snippets,
+        Group::Projects,
+        Group::Connections,
+        Group::History,
+    ];
+
+    pub fn prefix(self) -> Option<char> {
+        match self {
+            Group::Commands => None,
+            Group::Snippets => Some('#'),
+            Group::Projects => Some('/'),
+            Group::Connections => Some('@'),
+            Group::History => Some('!'),
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Commands => "Command",
+            Group::Snippets => "Snippet",
+            Group::Projects => "Project",
+            Group::Connections => "Connection",
+            Group::History => "History",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Command(&'static str),
+    Snippet(usize),
+    Sandbox,
+    Project(String),
+    Local,
+    Connection(usize),
+    History(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub group: Group,
+    pub label: String,
+    pub detail: Option<String>,
+    /// Shortcut shown on the right for commands.
+    pub hint: Option<String>,
+    pub target: Target,
+}
+
+impl Entry {
+    pub fn new(group: Group, label: impl Into<String>, target: Target) -> Self {
+        Self {
+            group,
+            label: label.into(),
+            detail: None,
+            hint: None,
+            target,
+        }
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into()).filter(|d: &String| !d.is_empty());
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into()).filter(|h: &String| !h.is_empty());
+        self
+    }
+
+    fn score(&self, pattern: &str) -> Option<i32> {
+        let label = score(pattern, &self.label);
+        let detail = self
+            .detail
+            .as_deref()
+            .and_then(|d| score(pattern, d))
+            .map(|s| s - 20);
+        label.max(detail)
+    }
+}
+
+/// How many matches from each non-command group an unprefixed query shows.
+pub const OTHER_GROUP_LIMIT: usize = 3;
+
+/// Splits a leading group prefix (`#`, `/`, `@`, `!`) off the query.
+pub fn parse(query: &str) -> (Option<Group>, &str) {
+    let query = query.trim_start();
+    for group in Group::ALL {
+        if let Some(prefix) = group.prefix()
+            && let Some(rest) = query.strip_prefix(prefix)
+        {
+            return (Some(group), rest.trim());
+        }
+    }
+    (None, query.trim())
+}
+
+/// Indexes into `entries` to show for `query`, best first.
+///
+/// A prefix limits the list to that group. Without one, commands come first, followed by the
+/// best few matches from each other group once something is typed.
+pub fn search(entries: &[Entry], query: &str) -> Vec<usize> {
+    match parse(query) {
+        (Some(group), text) => rank(entries, group, text, usize::MAX),
+        (None, text) => {
+            let mut out = rank(entries, Group::Commands, text, usize::MAX);
+            if !text.is_empty() {
+                for group in &Group::ALL[1..] {
+                    out.extend(rank(entries, *group, text, OTHER_GROUP_LIMIT));
+                }
+            }
+            out
+        }
+    }
+}
+
+fn rank(entries: &[Entry], group: Group, text: &str, limit: usize) -> Vec<usize> {
+    let in_group = entries.iter().enumerate().filter(|(_, e)| e.group == group);
+    if text.is_empty() {
+        return in_group.map(|(i, _)| i).take(limit).collect();
+    }
+    let mut scored: Vec<(i32, usize)> = in_group
+        .filter_map(|(i, e)| e.score(text).map(|s| (s, i)))
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, i)| i).take(limit).collect()
+}
+
+/// Case-insensitive fuzzy score of `pattern` against `text`; `None` when not every pattern
+/// character appears in order. Substrings beat scattered matches, and matches at word starts
+/// and near the beginning score higher.
+pub fn score(pattern: &str, text: &str) -> Option<i32> {
+    let pattern: Vec<char> = pattern
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if pattern.is_empty() {
+        return Some(0);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let word_start = |i: usize| {
+        i == 0
+            || !chars[i - 1].is_alphanumeric()
+            || (chars[i - 1].is_lowercase() && chars[i].is_uppercase())
+    };
+    let length_penalty = (chars.len() as i32).min(100) / 4;
+
+    if let Some(start) = (0..lower.len()).find(|&i| lower[i..].starts_with(&pattern)) {
+        let mut total = 1000 - start as i32 * 2 - length_penalty;
+        if word_start(start) {
+            total += 100;
+        }
+        return Some(total);
+    }
+
+    let mut total = 0;
+    let mut from = 0;
+    let mut previous: Option<usize> = None;
+    for wanted in pattern {
+        let at = (from..lower.len()).find(|&i| lower[i] == wanted)?;
+        total += 10;
+        if word_start(at) {
+            total += 30;
+        }
+        match previous {
+            Some(p) if at == p + 1 => total += 20,
+            Some(p) => total -= ((at - p - 1) as i32).min(10),
+            None => total -= (at as i32).min(20),
+        }
+        previous = Some(at);
+        from = at + 1;
+    }
+    Some(total - length_penalty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries() -> Vec<Entry> {
+        vec![
+            Entry::new(Group::Commands, "Run code", Target::Command("run")).hint("⌘R"),
+            Entry::new(Group::Commands, "New tab", Target::Command("new_tab")),
+            Entry::new(Group::Commands, "Close tab", Target::Command("close_tab")),
+            Entry::new(Group::Snippets, "Count users", Target::Snippet(0)),
+            Entry::new(Group::Snippets, "Recent orders", Target::Snippet(1)),
+            Entry::new(Group::Projects, "Sandbox", Target::Sandbox),
+            Entry::new(Group::Projects, "shop", Target::Project("/s/shop".into()))
+                .detail("~/Sites/shop"),
+            Entry::new(Group::Connections, "Local", Target::Local),
+            Entry::new(Group::History, "User::count()", Target::History(0)),
+        ]
+    }
+
+    fn labels(entries: &[Entry], query: &str) -> Vec<String> {
+        search(entries, query)
+            .into_iter()
+            .map(|i| entries[i].label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn parses_prefixes() {
+        assert_eq!(parse("#count "), (Some(Group::Snippets), "count"));
+        assert_eq!(parse(" / shop"), (Some(Group::Projects), "shop"));
+        assert_eq!(parse("@"), (Some(Group::Connections), ""));
+        assert_eq!(parse("!user"), (Some(Group::History), "user"));
+        assert_eq!(parse("run"), (None, "run"));
+    }
+
+    #[test]
+    fn empty_query_lists_commands_in_order() {
+        assert_eq!(labels(&entries(), ""), ["Run code", "New tab", "Close tab"]);
+    }
+
+    #[test]
+    fn prefix_limits_to_its_group() {
+        let e = entries();
+        assert_eq!(labels(&e, "#"), ["Count users", "Recent orders"]);
+        assert_eq!(labels(&e, "#ord"), ["Recent orders"]);
+        assert_eq!(labels(&e, "/"), ["Sandbox", "shop"]);
+        assert_eq!(labels(&e, "@loc"), ["Local"]);
+        assert_eq!(labels(&e, "!count"), ["User::count()"]);
+    }
+
+    #[test]
+    fn plain_query_ranks_commands_then_other_groups() {
+        let e = entries();
+        assert_eq!(labels(&e, "tab"), ["New tab", "Close tab"]);
+        assert_eq!(
+            labels(&e, "count"),
+            ["Count users", "User::count()"],
+            "no command matches, so other groups fill in"
+        );
+        assert_eq!(labels(&e, "sites"), ["shop"], "details match too");
+    }
+
+    #[test]
+    fn scores_prefer_substrings_word_starts_and_early_matches() {
+        assert!(score("tab", "New tab") > score("nt", "New tab"));
+        assert!(score("cl", "Close tab") > score("cl", "Recycle"));
+        assert!(score("rc", "Run code") > score("rc", "Recent orders"));
+        assert!(score("nt", "New tab").is_some());
+        assert_eq!(score("xyz", "New tab"), None);
+        assert_eq!(score("ba", "ab"), None);
+        assert!(score("RUN", "run code").is_some());
+    }
+
+    #[test]
+    fn other_groups_are_capped() {
+        let many: Vec<Entry> = (0..10)
+            .map(|i| Entry::new(Group::Snippets, format!("snip {i}"), Target::Snippet(i)))
+            .collect();
+        assert_eq!(search(&many, "snip").len(), OTHER_GROUP_LIMIT);
+        assert_eq!(search(&many, "#snip").len(), 10);
+    }
+}

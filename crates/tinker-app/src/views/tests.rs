@@ -2,6 +2,7 @@
 // shadow the built-in `#[test]`.
 use crate::persist::{SavedTab, SavedWorkspace};
 use crate::run_state::Status;
+use crate::views::palette::{PALETTE_EMPTY_ID, palette_row_id};
 use crate::views::panels::{
     CONNECTION_LOCAL_ID, CONNECTION_SAVE_ID, NOTICE_ID, SANDBOX_ID, SETTINGS_SAVE_ID,
     SNIPPET_SAVE_GLOBAL_ID, row_id,
@@ -570,4 +571,121 @@ fn connections_are_saved_and_picked_per_tab(cx: &mut TestAppContext) {
     assert!(local);
     h.click(cx, row_id("connection-delete", 0));
     assert!(h.storage().connections().is_empty());
+}
+
+fn palette_open(h: &Harness, cx: &mut TestAppContext) -> bool {
+    h.read(cx, |w, _| w.palette.is_some())
+}
+
+fn editor_focused(h: &Harness, cx: &mut TestAppContext) -> bool {
+    let tab = h.tab(cx);
+    h.with_window(cx, |window, cx| {
+        tab.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    })
+}
+
+#[gpui_kit::test]
+fn palette_filters_and_runs_a_command(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.set_code(cx, "<?php\n1");
+    h.press(cx, "secondary-shift-p");
+    assert!(palette_open(&h, cx));
+    assert!(!editor_focused(&h, cx));
+
+    h.with_window(cx, |window, cx| window.input("new tb", cx));
+    assert_eq!(h.label(cx, palette_row_id(0)), "New tab");
+    h.press(cx, "down");
+    h.press(cx, "up");
+    h.press(cx, "enter");
+
+    assert!(!palette_open(&h, cx));
+    assert_eq!(h.read(cx, |w, _| (w.tabs.len(), w.active)), (2, 1));
+    assert!(editor_focused(&h, cx));
+
+    h.press(cx, "secondary-shift-p");
+    h.with_window(cx, |window, cx| window.input("zzzz", cx));
+    assert_eq!(h.label(cx, PALETTE_EMPTY_ID), "No matches");
+}
+
+#[gpui_kit::test]
+fn palette_escape_closes_and_refocuses_the_editor(cx: &mut TestAppContext) {
+    let Some(h) = open(cx) else { return };
+    h.set_code(cx, "<?php\n1");
+    h.press(cx, "secondary-shift-p");
+    assert!(palette_open(&h, cx));
+    h.press(cx, "escape");
+    assert!(!palette_open(&h, cx));
+    assert!(editor_focused(&h, cx));
+    assert_eq!(h.code(cx), "<?php\n1");
+}
+
+#[gpui_kit::test]
+fn palette_hash_inserts_a_snippet(cx: &mut TestAppContext) {
+    let Some(h) = open_with(
+        cx,
+        |storage| {
+            let dir = storage.global_snippets_dir();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("count.php"),
+                "<?php\n/**\n * @label Count things\n */\ncount([1, 2]);",
+            )
+            .unwrap();
+        },
+        |runtime, window, cx| Workspace::new(runtime, TargetSpec::sandbox(), window, cx),
+    ) else {
+        return;
+    };
+    h.set_code(cx, "");
+    h.press(cx, "secondary-shift-p");
+    h.with_window(cx, |window, cx| window.input("#cnt", cx));
+    assert_eq!(h.label(cx, palette_row_id(0)), "Count things");
+    h.press(cx, "enter");
+    assert_eq!(h.code(cx), "count([1, 2]);");
+
+    h.press(cx, "secondary-shift-p");
+    h.with_window(cx, |window, cx| window.input("#count", cx));
+    h.press(cx, "secondary-enter");
+    assert_eq!(h.read(cx, |w, _| (w.tabs.len(), w.active)), (2, 1));
+    assert_eq!(h.code(cx), "<?php\n\ncount([1, 2]);");
+}
+
+#[gpui_kit::test]
+fn palette_slash_switches_project(cx: &mut TestAppContext) {
+    let project = tempfile::tempdir().unwrap();
+    let path = canonical_project(project.path())
+        .to_string_lossy()
+        .into_owned();
+    let recent = path.clone();
+    let Some(h) = open_with(
+        cx,
+        move |storage| storage.touch_recent_project(&recent).unwrap(),
+        |runtime, window, cx| Workspace::new(runtime, TargetSpec::sandbox(), window, cx),
+    ) else {
+        return;
+    };
+    let name = project
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    h.set_code(cx, "<?php\n1");
+    h.press(cx, "secondary-shift-p");
+    h.with_window(cx, |window, cx| window.input(&format!("/{name}"), cx));
+    assert_eq!(h.label(cx, palette_row_id(0)), name);
+    h.press(cx, "enter");
+    h.wait_for(cx, |tab| {
+        tab.session()
+            .is_some_and(|s| s.info().project.as_deref() == Some(path.as_str()))
+    });
+
+    h.press(cx, "secondary-shift-p");
+    h.with_window(cx, |window, cx| window.input("@", cx));
+    assert_eq!(h.label(cx, palette_row_id(0)), "Local");
+    h.press(cx, "escape");
 }

@@ -24,7 +24,10 @@ Status: early MVP.
 | Cmd+S | Save as snippet (`save_snippet`) |
 | Cmd+Shift+C | Connections (`show_connections`) |
 | Cmd+, | Settings (`show_settings`) |
-| Esc | Close the side panel |
+| Cmd+Shift+P | Command palette (`command_palette`) |
+| Esc | Close the side panel or palette |
+
+In the command palette, type to fuzzy-search commands, or start with `#` for snippets, `/` for projects (recent and Sandbox), `@` for connections or `!` for history. Up/Down move, Enter runs the selection, Cmd+Enter opens it in a new tab.
 
 Override any of them in `settings.json` under `shortcuts`, using gpui key notation with `secondary` for Cmd/Ctrl, e.g. `"run": "secondary-enter"`. An empty string unbinds a command. Changes apply on the next launch.
 

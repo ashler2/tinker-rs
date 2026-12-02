@@ -124,6 +124,7 @@ pub struct Workspace {
     pub snippet_label: Option<Entity<InputState>>,
     pub settings_form: Option<SettingsForm>,
     pub connection_form: Option<ConnectionForm>,
+    pub palette: Option<crate::views::palette::PaletteState>,
     focus: FocusHandle,
     save_task: Option<Task<()>>,
     auto_run_task: Option<Task<()>>,
@@ -196,6 +197,7 @@ impl Workspace {
             snippet_label: None,
             settings_form: None,
             connection_form: None,
+            palette: None,
             focus: cx.focus_handle(),
             save_task: None,
             auto_run_task: None,
@@ -314,7 +316,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn focus_editor(&self, window: &mut Window, cx: &mut App) {
+    pub(crate) fn focus_editor(&self, window: &mut Window, cx: &mut App) {
         let focus = self.active_tab().read(cx).editor.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
     }
@@ -492,18 +494,23 @@ impl Workspace {
     }
 
     pub fn insert_snippet(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(snippet) = self.snippets.get(index) else {
+        let Some(code) = self.snippet_code(index) else {
             return;
         };
-        let code = snippet.code.trim_start();
-        let code = code
-            .strip_prefix("<?php")
-            .unwrap_or(code)
-            .trim_start()
-            .to_owned();
         self.active_tab()
             .update(cx, |tab, cx| tab.insert(&code, window, cx));
         self.focus_editor(window, cx);
+    }
+
+    /// A snippet's code without the open tag.
+    pub fn snippet_code(&self, index: usize) -> Option<String> {
+        let code = self.snippets.get(index)?.code.trim_start();
+        Some(
+            code.strip_prefix("<?php")
+                .unwrap_or(code)
+                .trim_start()
+                .to_owned(),
+        )
     }
 
     pub fn save_snippet(
@@ -999,6 +1006,10 @@ impl Render for Workspace {
                 this.toggle_panel(Panel::Settings, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ClosePanel, window, cx| this.close_panel(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)),
+            )
+            .relative()
             .v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -1006,6 +1017,7 @@ impl Render for Workspace {
             .child(self.toolbar(cx))
             .child(body)
             .child(status_bar(tab.read(cx), cx))
+            .children(self.render_palette(cx))
     }
 }
 
