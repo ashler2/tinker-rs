@@ -11,6 +11,7 @@ pub mod php;
 pub mod protocol;
 pub mod runtime;
 pub mod snippets;
+pub mod sql;
 pub mod storage;
 pub mod transport;
 pub mod watch;
